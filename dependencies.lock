@@ -65,7 +65,7 @@ dependencies:
       type: service
     version: 1.11.0
   espressif/esp_cam_sensor:
-    component_hash: 902c305b77f7c42b60fff5a084e397694f8a3fd6e6b72299996a7c856666e983
+    component_hash: 80d07d12ac94b5bd02c0feb81a9d6500f8c2bcae1f2cbb6ad882e20c39a84d35
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -88,7 +88,8 @@ dependencies:
     - esp32c5
     - esp32c6
     - esp32c61
-    version: 2.0.1
+    - esp32s31
+    version: 2.7.0
   espressif/esp_codec_dev:
     component_hash: df70f10af8d7b922add7b9d07372c9c97ab356e58d72b7a892050227c2d44348
     dependencies:
@@ -283,7 +284,7 @@ dependencies:
       type: service
     version: 2.9.3
   espressif/esp_video:
-    component_hash: ba8f4aa63ad9bda3cc18a3afe1b9ba5b39c7359a6ad79392a94e42ba8cf9e5f8
+    component_hash: 9f2b39db33a95caf34fbb4c6aa7b23df9694638293644c06bbe9040eaa711b3e
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -292,19 +293,27 @@ dependencies:
     - name: espressif/esp_cam_sensor
       registry_url: https://components.espressif.com
       require: private
-      version: 2.0.*
-    - name: espressif/esp_h264
+      version: 2.7.*
+    - matches:
+      - if: $CONFIG{ESP_VIDEO_USE_CUSTOMIZED_ESP_H264_VERSION} == False
+      name: espressif/esp_h264
       registry_url: https://components.espressif.com
       require: private
       rules:
       - if: target in [esp32p4]
-      version: 1.0.4
+      version: 1.4.*
     - name: espressif/esp_ipa
       registry_url: https://components.espressif.com
       require: private
       rules:
       - if: target in [esp32p4]
-      version: 1.3.*
+      version: 2.5.*
+    - name: espressif/esp_sccb_intf
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: idf_version >= 6.1
+      version: 1.0.*
     - name: idf
       require: private
       version: '>=5.4'
@@ -312,10 +321,10 @@ dependencies:
       registry_url: https://components.espressif.com
       require: private
       rules:
-      - if: target in [esp32p4, esp32s3]
-      version: 2.4.*
+      - if: target in [esp32p4, esp32s3, esp32s31]
+      version: 2.6.*
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     targets:
     - esp32p4
@@ -324,7 +333,8 @@ dependencies:
     - esp32c5
     - esp32c6
     - esp32c61
-    version: 2.0.1
+    - esp32s31
+    version: 2.6.0
   espressif/i2c_bus:
     component_hash: 483112c1619c54c38d0b734fb25f1678733267858a77b7af2f48cc7db6dbbd84
     dependencies:
@@ -488,7 +498,7 @@ dependencies:
       type: service
     version: 2.2.0
   espressif/usb_host_uvc:
-    component_hash: f20c4e4dea50536e2e29daaf589b5f5984402284c155867daef27d6b64869f78
+    component_hash: 7f24762a1fadbc43c76164c527c2bd1d6c972de22a15cb8b5f14d58e11de5b0e
     dependencies:
     - name: idf
       require: private
@@ -499,7 +509,7 @@ dependencies:
       rules:
       - if: idf_version >=6.0
       - if: target not in ["linux"]
-      version: ^1.0.0
+      version: ^1.6.1
     source:
       registry_url: https://components.espressif.com
       type: service
@@ -508,8 +518,9 @@ dependencies:
     - esp32s3
     - esp32p4
     - esp32h4
+    - esp32s31
     - linux
-    version: 2.4.2
+    version: 2.6.1
   idf:
     source:
       type: idf
@@ -553,6 +564,6 @@ direct_dependencies:
 - espressif/quirc
 - idf
 - lvgl/lvgl
-manifest_hash: 503dc836ce599783d278656397656e0b2d1e58f72de58b2e5589c5fdd1c87c48
+manifest_hash: e904c1e520526a06aea3644fc3e1b3eb240ef7d3a5aab3f3393b235b1e6e6ffe
 target: esp32s3
 version: 3.0.0
