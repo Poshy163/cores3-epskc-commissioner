@@ -20,6 +20,7 @@ typedef struct {
     uint32_t oldest_seq, latest_seq, count;
 } power_log_info_t;
 
+/* Call after log_ring_init() so power history uses the same boot ID as /logs. */
 esp_err_t power_log_init(void);
 void power_log_note(const power_status_t *status, esp_err_t result, unsigned screen_percent);
 bool power_log_info(power_log_info_t *out);

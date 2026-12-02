@@ -59,16 +59,16 @@ try {
         $toolPath = & $python tools/prepare_esptool.py --target build/host-tools
         if ($LASTEXITCODE -ne 0) { throw "Could not prepare the project's esptool." }
         $env:PYTHONPATH = (@($toolPath, $env:PYTHONPATH) | Where-Object { $_ }) -join [IO.Path]::PathSeparator
-        if ($Clean) {
-            & $python $idf -B $BuildDir fullclean
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-        }
         # The ESP32-H2 radio firmware first: the app packs it into rcp_fw. Its
         # version string's timestamp is pinned to rcp/'s last commit, so
         # rebuilding unchanged sources does not make the device reflash its
         # radio. CMake fixes the timestamp when it configures; the epoch as a
         # cache entry makes a new commit reconfigure this build (see
         # rcp/CMakeLists.txt). Only this build sees SOURCE_DATE_EPOCH.
+        if ($Clean) {
+            & $python $idf -B $BuildDir fullclean
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+        }
         $rcpBuildDir = (Join-Path $PSScriptRoot "build/rcp") -replace '\\', '/'
         $rcpEpoch = (git log -1 --format=%ct -- rcp | Out-String).Trim()
         if (-not $rcpEpoch) { $rcpEpoch = (git log -1 --format=%ct | Out-String).Trim() }
@@ -82,7 +82,10 @@ try {
         Remove-Item Env:\SOURCE_DATE_EPOCH -ErrorAction SilentlyContinue
         if ($rcpStatus -ne 0) { exit 1 }
 
-        & $python $idf -B $BuildDir build
+        & $python $idf -B $BuildDir -D "RCP_BUILD_DIR=$rcpBuildDir" build
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+        & $python tools/check_openthread_build.py $rcpBuildDir $BuildDir
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
         if ($Port) {

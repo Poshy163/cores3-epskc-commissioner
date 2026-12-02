@@ -28,6 +28,7 @@ set(ENV{GIT_CONFIG_VALUE_${git_config_index}} "12")
 math(EXPR git_config_count "${git_config_index} + 1")
 set(ENV{GIT_CONFIG_COUNT} "${git_config_count}")
 
+include(../tools/openthread-candidate.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # "Trim" the build. Include the minimal set of components, main, and anything it depends on.
 idf_build_set_property(MINIMAL_BUILD ON)

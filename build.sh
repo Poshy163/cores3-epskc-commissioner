@@ -11,8 +11,16 @@ git config --global --add safe.directory /host 2>/dev/null || true
 
 rm -rf /work/main /work/rcp
 cp -r /host/main /host/rcp /work/
+mkdir -p /work/tools
+cp /host/tools/{meshcop_codec.h,openthread-candidate.cmake,openthread-pin.json,prepare_openthread.py,openthread-idf.patch} /work/tools/
 cp /host/CMakeLists.txt /host/partitions.csv /host/sdkconfig.defaults /host/dependencies.lock /work/
-v=$(git -C /host rev-parse --short=7 HEAD 2>/dev/null || echo unknown); git -C /host diff --quiet HEAD 2>/dev/null || v="${v}*"; echo "$v" > /work/version.txt
+if [ -n "${CORES3_SOURCE_VERSION:-}" ]; then
+    echo "$CORES3_SOURCE_VERSION" > /work/version.txt
+else
+    v=$(git -C /host rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+    git -C /host diff --quiet HEAD 2>/dev/null || v="${v}*"
+    echo "$v" > /work/version.txt
+fi
 if [ -f /host/sdkconfig.debug ]; then
     cp /host/sdkconfig.debug /work/
 else
@@ -46,18 +54,19 @@ fi
 # rebuild of unchanged sources does not make the device reflash its radio.
 # The cache entry makes a new commit reconfigure the reused build directory,
 # since CMake fixes the timestamp when it configures (see rcp/CMakeLists.txt).
-rcp_epoch=$(git -C /host log -1 --format=%ct -- rcp 2>/dev/null || true)
+rcp_epoch=${CORES3_RCP_EPOCH:-$(git -C /host log -1 --format=%ct -- rcp 2>/dev/null || true)}
 [ -n "$rcp_epoch" ] || rcp_epoch=$(git -C /host log -1 --format=%ct 2>/dev/null || date +%s)
 SOURCE_DATE_EPOCH="$rcp_epoch" IDF_TARGET=esp32h2 \
     idf.py -C /work/rcp -B /work/build-rcp -D SDKCONFIG=/work/build-rcp/sdkconfig \
         -D RCP_SOURCE_DATE_EPOCH="$rcp_epoch" build
 
 idf.py -DSDKCONFIG_DEFAULTS="$DEFAULTS" -DRCP_BUILD_DIR=/work/build-rcp build
+python /host/tools/check_openthread_build.py /work/build-rcp /work/build
 
-mkdir -p /host/dist/bootloader /host/dist/partition_table
-cp build/flash_args /host/dist/
-cp build/bootloader/bootloader.bin /host/dist/bootloader/
-cp build/partition_table/partition-table.bin /host/dist/partition_table/
-cp build/epskc_commissioner.bin /host/dist/
-cp build/rcp_fw.bin /host/dist/
-echo "artifacts copied to host dist/"
+dist=/host/dist
+mkdir -p "$dist/bootloader" "$dist/partition_table"
+cp build/flash_args "$dist/"
+cp build/bootloader/bootloader.bin "$dist/bootloader/"
+cp build/partition_table/partition-table.bin "$dist/partition_table/"
+cp build/epskc_commissioner.bin build/rcp_fw.bin "$dist/"
+echo "artifacts copied to $dist/"

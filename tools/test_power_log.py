@@ -17,7 +17,7 @@ def firmware_test(compiler):
     with tempfile.TemporaryDirectory(prefix='power-log-test-') as tmp:
         p = Path(tmp)
         (p / 'freertos').mkdir()
-        (p / 'esp_err.h').write_text('#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n#define ESP_ERR_NO_MEM 0x101\n')
+        (p / 'esp_err.h').write_text('#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n#define ESP_ERR_NO_MEM 0x101\n#define ESP_ERR_INVALID_STATE 0x103\n')
         (p / 'freertos/FreeRTOS.h').write_text('''#pragma once
 #define portMUX_TYPE int
 #define portMUX_INITIALIZER_UNLOCKED 0
@@ -32,10 +32,6 @@ static void *heap_caps_calloc(size_t n, size_t size, int cap) {
     (void)cap; return fail_alloc ? NULL : calloc(n, size);
 }
 ''')
-        (p / 'esp_random.h').write_text('''#pragma once
-#include <string.h>
-static void esp_fill_random(void *out, size_t n) { memset(out, 0x42, n); }
-''')
         (p / 'esp_timer.h').write_text('''#pragma once
 #include <stdint.h>
 extern int64_t test_time;
@@ -44,16 +40,28 @@ static int64_t esp_timer_get_time(void) { return test_time; }
         (p / 'test.c').write_text('''#include <assert.h>
 #include <limits.h>
 #include <stdio.h>
+#include "log_ring.h"
 #include "power_log.h"
 int fail_alloc;
 int64_t test_time;
+static bool logs_ready;
+static const uint64_t current_boot = UINT64_C(0x123456789abcdef0);
+bool log_ring_info(log_ring_boot_t boot, log_ring_info_t *out) {
+    assert(boot == LOG_RING_CURRENT);
+    if (!logs_ready) return false;
+    out->boot_id = current_boot;
+    return true;
+}
 int main(void) {
     power_log_info_t info;
     power_log_sample_t row;
     assert(!power_log_info(&info));
+    assert(power_log_init() == ESP_ERR_INVALID_STATE && !power_log_info(&info));
+    logs_ready = true;
     fail_alloc = 1; assert(power_log_init() == ESP_ERR_NO_MEM);
     fail_alloc = 0; assert(power_log_init() == ESP_OK);
     assert(power_log_info(&info) && info.count == 0 && info.oldest_seq == 0);
+    assert(info.boot_id == current_boot);
     power_status_t ps = {.percent=73,.batt_mv=3900,.vbus_mv=0,.vsys_mv=3870,
                          .pmic_temp_c=40,.present=true,.raw_st1=8};
     for (unsigned i=1; i<=POWER_LOG_CAPACITY+3; ++i) {

@@ -4,9 +4,9 @@
 #include <limits.h>
 #include <stdio.h>
 #include "esp_heap_caps.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "log_ring.h"
 
 static power_log_sample_t *s_samples;
 static uint64_t s_boot_id;
@@ -19,11 +19,15 @@ esp_err_t power_log_init(void)
     if (s_samples) {
         return ESP_OK;
     }
+    log_ring_info_t boot;
+    if (!log_ring_info(LOG_RING_CURRENT, &boot)) {
+        return ESP_ERR_INVALID_STATE;
+    }
     s_samples = heap_caps_calloc(POWER_LOG_CAPACITY, sizeof(*s_samples), MALLOC_CAP_SPIRAM);
     if (!s_samples) {
         return ESP_ERR_NO_MEM;
     }
-    esp_fill_random(&s_boot_id, sizeof(s_boot_id));
+    s_boot_id = boot.boot_id;
     return ESP_OK;
 }
 

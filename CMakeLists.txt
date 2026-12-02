@@ -25,8 +25,14 @@ else()
 endif()
 set(PROJECT_VER "${FW_VERSION}")
 
+include(tools/openthread-candidate.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(epskc_commissioner)
+
+# ESP-IDF resolves managed components during configuration. A lockfile-only
+# update must also trigger that step in an existing Ninja build directory.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.lock")
 
 # ESP-Matter 1.6.1's legacy command dispatcher retains lighting callbacks even
 # when those clusters are disabled. Its unconditional lighting codegen sources
@@ -75,6 +81,21 @@ foreach(rcp_input IN LISTS rcp_inputs)
             "(build-native.ps1, build.sh and CI do this), or pass -DRCP_BUILD_DIR=<dir>.")
     endif()
 endforeach()
+# Direct S3 builds can reuse an H2 image from an earlier checkout. Check its
+# core and platform adapter before packing the image into the S3 distribution.
+set(radio_version_file "${RCP_BUILD_DIR}/rcp_version")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${radio_version_file}")
+file(READ "${radio_version_file}" radio_version)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tools/openthread-pin.json" ot_pin)
+string(JSON ot_commit GET "${ot_pin}" commit)
+string(SUBSTRING "${ot_commit}" 0 12 ot_short_commit)
+idf_component_get_property(ot_dir openthread COMPONENT_DIR)
+file(STRINGS "${ot_dir}/adapter-version" ot_adapter LIMIT_COUNT 1)
+string(FIND "${radio_version}" "-${ot_short_commit}+${ot_adapter}; esp32h2;" ot_match)
+if(ot_match EQUAL -1)
+    message(FATAL_ERROR "Rebuild rcp/ for OpenThread ${ot_short_commit}+${ot_adapter} before building the S3.")
+endif()
+
 idf_component_get_property(rcp_update_dir espressif__esp_rcp_update COMPONENT_DIR)
 idf_build_get_property(python PYTHON)
 set(rcp_image_dir "${CMAKE_BINARY_DIR}/rcp_fw_image")

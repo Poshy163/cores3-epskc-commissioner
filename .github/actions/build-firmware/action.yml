@@ -1,0 +1,18 @@
+name: Build and validate firmware
+description: Test host code, build the H2 radio and S3 host, and verify the complete image set.
+runs:
+  using: composite
+  steps:
+    - name: Run host tests
+      shell: bash
+      run: |
+        python3 -B tools/run_host_tests.py --cc gcc
+        python3 -B tools/layout_check.py "$RUNNER_TEMP/layout.svg"
+        python3 -B tools/test_release_manifest.py
+        python3 -B tools/test_openthread_update.py
+    - name: Build with ESP-IDF
+      uses: espressif/esp-idf-ci-action@v1
+      with:
+        esp_idf_version: v6.1.1
+        target: esp32s3
+        command: bash .github/scripts/build-firmware.sh

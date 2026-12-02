@@ -440,6 +440,16 @@ esp_err_t thread_has_dataset_with_timeout(bool *has, uint32_t timeout_ms)
     return has_dataset_get(has, bounded_wait(timeout_ms));
 }
 
+static otInstance *initialized_instance(void)
+{
+#ifdef CORES3_OPENTHREAD_TRACKED_INSTANCE
+    return cores3_openthread_get_initialized_instance();
+#else
+    otInstance *instance = esp_openthread_get_instance();
+    return otInstanceIsInitialized(instance) ? instance : NULL;
+#endif
+}
+
 esp_err_t thread_init(void)
 {
     if (s_ready) {
@@ -449,11 +459,10 @@ esp_err_t thread_init(void)
     /* ESP-Matter owns the single OpenThread host instance and task.  The rest
      * of this module deliberately only adopts that instance: starting the old
      * standalone mainloop here as well would put two tasks on the H2's UART. */
-    otInstance *instance = esp_openthread_get_instance();
-    for (int i = 0; i < 100 && !otInstanceIsInitialized(instance); i++) {
+    for (int i = 0; i < 100 && !initialized_instance(); i++) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    if (!otInstanceIsInitialized(instance)) {
+    if (!initialized_instance()) {
         ESP_LOGE(TAG, "Matter-owned OpenThread stack did not become ready");
         return ESP_ERR_TIMEOUT;
     }
@@ -676,8 +685,8 @@ esp_err_t thread_set_border_router_name(const char *name)
 
 esp_err_t thread_forget(void)
 {
-    otInstance *ins = esp_openthread_get_instance();
-    if (!otInstanceIsInitialized(ins)) {
+    otInstance *ins = initialized_instance();
+    if (ins == NULL) {
         /* Recovery path for a failed Matter/RCP startup: erase only the
          * OpenThread namespace, leaving unrelated legacy NVS data alone. */
         nvs_handle_t h;
@@ -696,7 +705,14 @@ esp_err_t thread_forget(void)
         }
         return err;
     }
-    esp_openthread_lock_acquire(portMAX_DELAY);
+    if (!esp_openthread_lock_acquire(portMAX_DELAY)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* The stack may have stopped while this task was waiting for the lock. */
+    if (initialized_instance() != ins) {
+        esp_openthread_lock_release();
+        return ESP_ERR_INVALID_STATE;
+    }
     otMeshDiagCancel(ins);
     topology_reset(THREAD_TOPOLOGY_NEVER);
     otThreadSetEnabled(ins, false);

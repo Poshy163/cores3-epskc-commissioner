@@ -143,6 +143,7 @@ int main(int argc, char **argv)
     assert(log_ring_init() == ESP_OK);
     assert(!log_ring_info(LOG_RING_PREVIOUS, &info));
     assert(log_ring_info(LOG_RING_CURRENT, &info) && info.boot_count == 1);
+    const uint64_t first_boot = info.boot_id;
     assert(info.oldest_seq == 0 && info.latest_seq == 0 && !log_ring_get(LOG_RING_CURRENT, 1, &out));
 
     /* An ESP_LOGx line, written back from the cache. */
@@ -221,7 +222,7 @@ int main(int argc, char **argv)
     assert(info.latest_seq == 12 && info.oldest_seq == 1);
     assert(!strcmp(line(LOG_RING_PREVIOUS, 3),
                    "W(23591) OPENTHREAD:[W] Mle-----------: Failed to process UDP: Duplicated"));
-    uint64_t first_boot = info.boot_id;
+    assert(info.boot_id == first_boot);
     assert(log_ring_info(LOG_RING_CURRENT, &info) && info.boot_count == 2);
     assert(info.boot_id != first_boot && info.latest_seq == 1);
 

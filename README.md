@@ -403,6 +403,16 @@ and `esp_codec_dev ~1.5`; retain those supported ranges rather than overriding
 them to newer video/audio releases. Camera scanning handles mirrored QR codes
 without depending on an internal video sensor accessor.
 
+**Firmware security follow-up (2 December 2026).** ESP-IDF 6.1.1 and its
+`release/v6.1` branch still use Espressif's Mbed TLS 4.1.1. Espressif's
+4.1.2 fork includes the fix for CVE-2026-90469. Track its adoption or an
+equivalent backport in a supported ESP-IDF release, then rebuild both images.
+Device-specific exposure remains unverified. The desktop commissioner already
+uses the fixed Mbed TLS 3.6.8 release.
+[Mbed TLS advisory](https://mbed-tls.readthedocs.io/en/latest/security-advisories/mbedtls-security-advisory-2026-11-ecjpake-buffer-overflow/)
+· [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
+· [Espressif's fixed fork](https://github.com/espressif/mbedtls/tree/7a40aa86cb66a1cfff0bddd22b9cce5378c69ffc)
+
 Project CMake supplies the Scenes helpers required by ESP-Matter 1.6.1's legacy
 command dispatcher when unused lighting/Scenes clusters are disabled. The
 workaround is limited to that SDK version and does not create a Scenes endpoint.
@@ -440,10 +450,28 @@ Wi-Fi failure paths and settings logic on a host. Use `--cc path/to/zig.exe` on
 Windows if Zig is your host compiler. These tests and the layout check also run
 in CI; they do not replace device commissioning, reconnect or camera tests.
 
+### OpenThread builds and updates
+
+The ESP32-S3 host and ESP32-H2 radio both build OpenThread **v2026.12.0**
+(`bc967cb5ef3f`) by default. `tools/openthread-pin.json` records the release
+tag and full commit. The build fetches the pinned source on first use and
+applies the ESP-IDF platform adapter with the H2 ACK-length fix. The H2 version
+includes both the core revision and adapter fingerprint. A normal Docker build
+writes the images to `dist/`.
+
+Dependabot checks GitHub Actions and the esptool Python requirement weekly.
+The **OpenThread release candidate** workflow checks upstream stable releases
+each Monday and can also run manually. It builds both targets with the proposed
+pin and uploads the images and manifest for review. To promote a release,
+update the checked-in pin through a pull request. The main firmware workflow
+verifies the source revision on both targets before publishing. ESP Component
+Registry packages are pinned by the project manifests and lockfile.
+
 ### Desktop commissioner
 
 Build the optional desktop client from the repository root with
 `docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools`. The
-image builds Mbed TLS 3.6.8, checks the compiled DTLS and EC-JPAKE options,
-and installs `epskc_commissioner` in `/usr/local/bin`. ESP-IDF supplies the
-firmware's separate Mbed TLS implementation.
+image builds Mbed TLS 3.6.8 and tests `/usr/local/bin/epskc_commissioner`
+against a loopback peer. The client allows five seconds for each reply and
+exits with a nonzero status if the petition or dataset exchange fails.
+ESP-IDF supplies the firmware's separate Mbed TLS implementation.

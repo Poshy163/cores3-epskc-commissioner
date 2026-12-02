@@ -36,9 +36,15 @@ RUN set -e; for feature in MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED MBEDTLS_ECJPAKE_
         ./programs/test/query_compile_time_config "$feature"; \
     done
 
-COPY epskc_commissioner.c /src/epskc_commissioner.c
+COPY epskc_commissioner.c meshcop_codec.h /src/
 RUN cc -O2 -Wall -Wextra -Werror=implicit-function-declaration -Iinclude \
         /src/epskc_commissioner.c library/libmbedtls.a library/libmbedx509.a \
         library/libmbedcrypto.a -o /usr/local/bin/epskc_commissioner
+
+COPY tests/commissioner_loopback_peer.c test_desktop_commissioner.py /src/
+RUN cc -O2 -Wall -Wextra -Werror -Iinclude /src/commissioner_loopback_peer.c \
+        library/libmbedtls.a library/libmbedx509.a library/libmbedcrypto.a -o /tmp/commissioner_peer \
+ && python3 /src/test_desktop_commissioner.py /usr/local/bin/epskc_commissioner /tmp/commissioner_peer \
+ && rm /tmp/commissioner_peer
 
 WORKDIR /work

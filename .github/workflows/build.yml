@@ -1,8 +1,8 @@
-# Validates the display layout, rebuilds the firmware on every source push and
-# publishes both update-safe component images and the compatibility merged image.
 name: build
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths-ignore:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: firmware-${{ github.ref }}
@@ -24,65 +24,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The radio firmware's version string carries the time of the last
-          # commit touching rcp/, which needs history beyond the tip.
-          fetch-depth: 0
-
-      - name: Test production parsers and failure paths on host
-        run: python3 -B tools/run_host_tests.py --cc gcc
-
-      - name: Check display layout
-        run: python3 -B tools/layout_check.py "$RUNNER_TEMP/layout.svg"
-
-      - name: Test release image verification
-        run: python3 -B tools/test_release_manifest.py
-
-      - name: Build with ESP-IDF
-        uses: espressif/esp-idf-ci-action@v1
+          fetch-depth: 0   # H2 version uses the last commit touching rcp/.
+          persist-credentials: false
+      - uses: ./.github/actions/build-firmware
+      - uses: actions/upload-artifact@v7
         with:
-          esp_idf_version: v6.1.1
-          target: esp32s3
-          # The ESP32-H2 radio firmware (rcp/) builds first: the S3 image packs
-          # it into the rcp_fw partition. Its version string is pinned (see
-          # rcp/CMakeLists.txt), with the timestamp of rcp/'s last commit, so
-          # CI and local builds of the same sources match and the device does
-          # not reflash its radio for a rebuild.
-          command: |
-            set -e
-            esptool_path=$(python tools/prepare_esptool.py --target /tmp/commissioner-host-tools)
-            export PYTHONPATH="$esptool_path${PYTHONPATH:+:$PYTHONPATH}"
-            RCP_EPOCH=$(git log -1 --format=%ct -- rcp)
-            RCP_EPOCH=${RCP_EPOCH:-$(git log -1 --format=%ct)}
-            SOURCE_DATE_EPOCH=$RCP_EPOCH IDF_TARGET=esp32h2 idf.py -C rcp -B "$PWD/build-rcp" -D SDKCONFIG="$PWD/build-rcp/sdkconfig" -D RCP_SOURCE_DATE_EPOCH=$RCP_EPOCH build
-            idf.py -B build -DRCP_BUILD_DIR="$PWD/build-rcp" build
-            mkdir -p firmware
-            cp build/bootloader/bootloader.bin firmware/bootloader.bin
-            cp build/partition_table/partition-table.bin firmware/partition-table.bin
-            cp build/epskc_commissioner.bin firmware/epskc-commissioner-app.bin
-            cp build/rcp_fw.bin firmware/rcp-fw.bin
-            (cd build && python -m esptool --chip esp32s3 merge-bin -o ../firmware/cores3-epskc-commissioner.bin @flash_args)
-            python tools/release_manifest.py --write "$(git rev-parse HEAD)" --elf build/epskc_commissioner.elf
+          name: firmware
+          path: |
+            firmware/build-info.json
+            firmware/*.bin
+          if-no-files-found: error
+          overwrite: true
 
-      - name: Publish firmware images
+  publish:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: firmware
+      - name: Publish verified firmware images
         run: |
+          python3 tools/release_manifest.py
+          jq -e --arg sha "$GITHUB_SHA" '.source_commit == $sha' firmware/build-info.json
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add \
-            firmware/build-info.json \
-            firmware/bootloader.bin \
-            firmware/partition-table.bin \
-            firmware/epskc-commissioner-app.bin \
-            firmware/rcp-fw.bin \
-            firmware/cores3-epskc-commissioner.bin
+          git add firmware/build-info.json firmware/*.bin
           git diff --cached --quiet && exit 0
 
           # Never attach artifacts built from an older revision to a newer one.
-          # A push during the build starts a replacement run via concurrency.
-          git fetch --no-tags origin "${GITHUB_REF_NAME}"
+          git fetch --no-tags origin main
           if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then
             echo "Branch moved; the newer workflow run will publish its artifacts."
             exit 0
           fi
-
           git commit -m "ci: rebuild firmware images"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git push origin HEAD:main

@@ -1,7 +1,7 @@
 # Builds the optional desktop commissioner against the Mbed TLS release pinned
 # in tools/Dockerfile and runs Mbed TLS's own DTLS EC-JPAKE scenarios, the
-# handshake the commissioner uses with a Thread Border Agent. It runs only when
-# the client or its toolchain changes; the firmware has its own Mbed TLS.
+# handshake the commissioner uses with a Thread Border Agent. Check all PRs
+# and pushes to main that touch the desktop implementation.
 name: desktop-commissioner
 
 on:
@@ -10,8 +10,13 @@ on:
     paths:
       - "tools/Dockerfile"
       - "tools/epskc_commissioner.c"
+      - "tools/meshcop_codec.h"
+      - "tools/test_desktop_commissioner.py"
+      - "tools/tests/commissioner_loopback_peer.c"
       - ".github/workflows/desktop-commissioner.yml"
   workflow_dispatch:
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -25,7 +30,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build desktop commissioner with Mbed TLS
+        with:
+          persist-credentials: false
+      - name: Build and test the desktop commissioner on loopback
         run: docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools
       - name: Negotiate DTLS EC-JPAKE on loopback
         # The upstream scenarios force TLS-ECJPAKE-WITH-AES-128-CCM-8 for the
