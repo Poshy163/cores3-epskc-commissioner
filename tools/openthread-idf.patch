@@ -63,30 +63,29 @@ diff --git a/include/esp_openthread.h b/include/esp_openthread.h
 diff --git a/src/esp_openthread_instance.cpp b/src/esp_openthread_instance.cpp
 --- a/src/esp_openthread_instance.cpp
 +++ b/src/esp_openthread_instance.cpp
-@@ -11,14 +11,25 @@
+@@ -11,14 +11,24 @@
  #include "esp_openthread_ncp.h"
  #include "openthread/instance.h"
  #include "openthread/tasklet.h"
-+#include <atomic>
  
-+static std::atomic<otInstance *> s_live_instance{nullptr};
++static otInstance *s_live_instance;
 +
 +otInstance *cores3_openthread_get_initialized_instance(void)
 +{
-+    return s_live_instance.load(std::memory_order_acquire);
++    return __atomic_load_n(&s_live_instance, __ATOMIC_ACQUIRE);
 +}
 +
  bool esp_openthread_instances_init(void)
  {
 -    return otInstanceInitSingle() != NULL;
 +    otInstance *instance = otInstanceInitSingle();
-+    s_live_instance.store(instance, std::memory_order_release);
++    __atomic_store_n(&s_live_instance, instance, __ATOMIC_RELEASE);
 +    return instance != nullptr;
  }
  
  void esp_openthread_instances_deinit(otInstance *instance)
  {
-+    s_live_instance.store(nullptr, std::memory_order_release);
++    __atomic_store_n(&s_live_instance, nullptr, __ATOMIC_RELEASE);
      otInstanceFinalize(instance);
  }
  
