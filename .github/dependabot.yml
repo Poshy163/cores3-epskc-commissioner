@@ -10,3 +10,7 @@ updates:
     directory: /tools
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /tools
+    schedule:
+      interval: weekly

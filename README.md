@@ -471,7 +471,7 @@ Registry packages are pinned by the project manifests and lockfile.
 
 Build the optional desktop client from the repository root with
 `docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools`. The
-image builds Mbed TLS 3.6.8 and tests `/usr/local/bin/epskc_commissioner`
+Debian 13 image builds Mbed TLS 3.6.8 and tests `/usr/local/bin/epskc_commissioner`
 against a loopback peer. The client allows five seconds for each reply and
 exits with a nonzero status if the petition or dataset exchange fails.
 ESP-IDF supplies the firmware's separate Mbed TLS implementation.
