@@ -1,7 +1,7 @@
 # mbedTLS built with EC-JPAKE enabled, for the Thread 1.4 ePSKc commissioner flow.
 # Distro mbedtls packages ship with MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED off,
 # so we build from source with it switched on.
-FROM debian:bookworm-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # python3-jsonschema / jinja2 are needed by mbedtls' PSA driver-wrapper codegen.
 RUN apt-get update && apt-get install -y --no-install-recommends \
