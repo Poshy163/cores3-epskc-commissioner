@@ -25,6 +25,7 @@ else()
 endif()
 set(PROJECT_VER "${FW_VERSION}")
 
+include(tools/openthread-candidate.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(epskc_commissioner)
 

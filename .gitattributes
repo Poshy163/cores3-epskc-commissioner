@@ -1,1 +1,3 @@
 *.sh text eol=lf
+# A blank context line in a unified diff must retain its leading space.
+tools/openthread-idf.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

@@ -1,0 +1,92 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -49,7 +49,7 @@ endif()
+ 
+ execute_process(
+-    COMMAND git rev-parse --short HEAD
+-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
++    COMMAND git rev-parse --short=12 HEAD
++    WORKING_DIRECTORY "$ENV{IDF_PATH}"
+     OUTPUT_VARIABLE IDF_VERSION_FOR_OPENTHREAD_PACKAGE OUTPUT_STRIP_TRAILING_WHITESPACE
+ )
+ 
+@@ -56,8 +56,11 @@ execute_process(
+-    COMMAND git rev-parse --short HEAD
++    COMMAND git rev-parse --short=12 HEAD
+-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/openthread
++    WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/openthread"
+     OUTPUT_VARIABLE OPENTHREAD_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+ )
+ 
++file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/adapter-version" adapter_id LIMIT_COUNT 1)
++string(APPEND OPENTHREAD_VERSION "+${adapter_id}")
++
+ string(TIMESTAMP OT_BUILD_TIMESTAMP " %Y-%m-%d %H:%M:%S UTC" UTC)
+ string(CONCAT OT_FULL_VERSION_STRING
+        "${CONFIG_OPENTHREAD_PACKAGE_NAME}/"
+diff --git a/srcs_radio.cmake b/srcs_radio.cmake
+--- a/srcs_radio.cmake
++++ b/srcs_radio.cmake
+@@ -19,6 +19,7 @@ set(rcp_srcs
+     openthread/src/core/common/binary_search.cpp
+     openthread/src/core/common/error.cpp
+     openthread/src/core/common/frame_builder.cpp
++    openthread/src/core/common/frame_data.cpp
+     openthread/src/core/common/log.cpp
+     openthread/src/core/common/random.cpp
+     openthread/src/core/common/string.cpp
+@@ -36,7 +37,7 @@ set(rcp_srcs
+     openthread/src/core/mac/sub_mac.cpp
+     openthread/src/core/mac/sub_mac_callbacks.cpp
+     openthread/src/core/mac/sub_mac_csl_receiver.cpp
+-    openthread/src/core/mac/sub_mac_wed.cpp
+     openthread/src/core/radio/radio.cpp
+     openthread/src/core/radio/radio_callbacks.cpp
++    openthread/src/core/radio/radio_frame.cpp
+     openthread/src/core/radio/radio_platform.cpp
+diff --git a/include/esp_openthread.h b/include/esp_openthread.h
+--- a/include/esp_openthread.h
++++ b/include/esp_openthread.h
+@@ -88,6 +88,11 @@ esp_err_t esp_openthread_deinit(void);
+  */
+ otInstance *esp_openthread_get_instance(void);
+ 
++/* This single-instance port publishes the pointer after construction and
++ * clears it before finalization. Hold the OpenThread lock while using it. */
++#define CORES3_OPENTHREAD_TRACKED_INSTANCE 1
++otInstance *cores3_openthread_get_initialized_instance(void);
++
+ /**
+  * @brief Signals the OpenThread main loop to exit.
+  *
+diff --git a/src/esp_openthread_instance.cpp b/src/esp_openthread_instance.cpp
+--- a/src/esp_openthread_instance.cpp
++++ b/src/esp_openthread_instance.cpp
+@@ -11,14 +11,25 @@
+ #include "esp_openthread_ncp.h"
+ #include "openthread/instance.h"
+ #include "openthread/tasklet.h"
++#include <atomic>
+ 
++static std::atomic<otInstance *> s_live_instance{nullptr};
++
++otInstance *cores3_openthread_get_initialized_instance(void)
++{
++    return s_live_instance.load(std::memory_order_acquire);
++}
++
+ bool esp_openthread_instances_init(void)
+ {
+-    return otInstanceInitSingle() != NULL;
++    otInstance *instance = otInstanceInitSingle();
++    s_live_instance.store(instance, std::memory_order_release);
++    return instance != nullptr;
+ }
+ 
+ void esp_openthread_instances_deinit(otInstance *instance)
+ {
++    s_live_instance.store(nullptr, std::memory_order_release);
+     otInstanceFinalize(instance);
+ }
+ 
