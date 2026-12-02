@@ -28,11 +28,27 @@ set(PROJECT_VER "${FW_VERSION}")
 include(tools/openthread-candidate.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(epskc_commissioner)
+include(main/mbedtls-backport.cmake)
 
 # ESP-IDF resolves managed components during configuration. A lockfile-only
 # update must also trigger that step in an existing Ninja build directory.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.lock")
+
+# The CoreS3 BSP unconditionally pulls its optional BMI270 sensor into the
+# image using -u. This appliance reads the S3 die temperature and the PMIC.
+# Omit the unused sensor-hub v1 adapter and the BSP entry point that calls it.
+idf_component_get_property(bmi270_lib espressif__bmi270 COMPONENT_LIB)
+get_target_property(bmi270_sources ${bmi270_lib} SOURCES)
+list(FILTER bmi270_sources EXCLUDE REGEX "(^|/)bmi270_sensor_hub[.]c$")
+set_property(TARGET ${bmi270_lib} PROPERTY SOURCES "${bmi270_sources}")
+get_target_property(bmi270_links ${bmi270_lib} INTERFACE_LINK_LIBRARIES)
+list(REMOVE_ITEM bmi270_links "-u bmi270_impl_init")
+set_property(TARGET ${bmi270_lib} PROPERTY INTERFACE_LINK_LIBRARIES "${bmi270_links}")
+idf_component_get_property(bsp_lib espressif__m5stack_core_s3 COMPONENT_LIB)
+get_target_property(bsp_sources ${bsp_lib} SOURCES)
+list(FILTER bsp_sources EXCLUDE REGEX "(^|/)bsp_sensors[.]c$")
+set_property(TARGET ${bsp_lib} PROPERTY SOURCES "${bsp_sources}")
 
 # ESP-Matter 1.6.1's legacy command dispatcher retains lighting callbacks even
 # when those clusters are disabled. Its unconditional lighting codegen sources
@@ -97,6 +113,26 @@ if(ot_match EQUAL -1)
 endif()
 
 idf_component_get_property(rcp_update_dir espressif__esp_rcp_update COMPONENT_DIR)
+# esp_rcp_update 1.7.0 uses the serial flasher's removed v1 API. Compile a
+# patched copy of its UART updater while keeping the registry package intact.
+# Remove this block and the manifest override once the updater supports v2.
+idf_component_get_property(rcp_update_lib espressif__esp_rcp_update COMPONENT_LIB)
+set(rcp_source "${rcp_update_dir}/src/esp_rcp_update.c")
+set(rcp_stage "${CMAKE_CURRENT_BINARY_DIR}/cores3-rcp-updater")
+set(rcp_patch "${CMAKE_CURRENT_SOURCE_DIR}/tools/rcp-serial-flasher-v2.patch")
+configure_file("${rcp_source}" "${rcp_stage}/esp_rcp_update.c" COPYONLY)
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+            git apply --no-index --ignore-space-change "${rcp_patch}"
+    WORKING_DIRECTORY "${rcp_stage}" COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rcp_patch}")
+get_target_property(rcp_sources ${rcp_update_lib} SOURCES)
+if(NOT rcp_source IN_LIST rcp_sources)
+    message(FATAL_ERROR "esp_rcp_update sources changed; review the serial flasher v2 port.")
+endif()
+list(REMOVE_ITEM rcp_sources "${rcp_source}")
+set_property(TARGET ${rcp_update_lib} PROPERTY SOURCES ${rcp_sources} "${rcp_stage}/esp_rcp_update.c")
+
 idf_build_get_property(python PYTHON)
 set(rcp_image_dir "${CMAKE_BINARY_DIR}/rcp_fw_image")
 add_custom_command(

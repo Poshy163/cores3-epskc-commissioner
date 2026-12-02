@@ -398,18 +398,31 @@ compatible transitive graph. ESP-Matter 1.6.1 itself is tested against ESP-IDF
 6.0.2; this firmware runs 6.1.1 after building and passing the same device
 checks on both 6.0.3 and 6.1.1 (see `UPGRADE-2026-11-20.md`). ESP-IDF 6.1
 changed `CONFIG_OPENTHREAD_PLATFORM_MSGPOOL_MANAGEMENT` to default off, so
-`sdkconfig.defaults` pins it on to keep OpenThread's message buffers in PSRAM. The upstream BSP still requires `esp_video ~2.0`
-and `esp_codec_dev ~1.5`; retain those supported ranges rather than overriding
-them to newer video/audio releases. Camera scanning handles mirrored QR codes
-without depending on an internal video sensor accessor.
+`sdkconfig.defaults` pins it on to keep OpenThread's message buffers in PSRAM.
 
-**Firmware security follow-up (2 December 2026).** ESP-IDF 6.1.1 and its
-`release/v6.1` branch still use Espressif's Mbed TLS 4.1.1. Espressif's
-4.1.2 fork includes the fix for CVE-2026-90469. Track its adoption or an
-equivalent backport in a supported ESP-IDF release, then rebuild both images.
-Device-specific exposure remains unverified. The desktop commissioner already
-uses the fixed Mbed TLS 3.6.8 release.
+The CoreS3 BSP 4.1.0 specifies `esp_video ~2.0`. The S3 manifest overrides
+that dependency with Espressif's `esp_video 2.6.0` for its DVP camera fixes
+on ESP-IDF 6.x. Its dependencies resolve to `esp_cam_sensor 2.7.0` and
+`usb_host_uvc 2.6.1`. The onboard GC0308 uses DVP and captures 320×240
+grayscale frames for QR scanning. Remove the override once the BSP supports
+the selected camera stack.
+
+The S3 lock uses `esp_codec_dev 1.6.2`, `esp_encrypted_img 2.7.2`,
+`sensor_hub 0.2.0` and `cmake_utilities 1.4.1` through registry overrides.
+Audio and encrypted OTA are dependencies of the board and Matter packages.
+The application omits the unused BMI270 registration and its sensor-hub
+adapter, the VGA camera mode, and LVGL widgets outside the device's screens.
+The die temperature and battery readings use separate drivers.
+The S3 uses esp-serial-flasher 2.1.0 over UART to update and verify the H2
+bootloader, partition table and radio app.
+
+**Firmware ECJPAKE backport.** The S3 build applies the upstream fix for
+CVE-2026-90469 to a build-directory copy of one source file from ESP-IDF
+6.1.1's Mbed TLS 4.1.1. CMake verifies both source hashes and compiles the
+patched copy into the firmware. Remove the backport when a supported ESP-IDF
+release includes the fix. The desktop commissioner uses upstream Mbed TLS 4.1.2 LTS.
 [Mbed TLS advisory](https://mbed-tls.readthedocs.io/en/latest/security-advisories/mbedtls-security-advisory-2026-11-ecjpake-buffer-overflow/)
+· [Upstream fix](https://github.com/Mbed-TLS/mbedtls/commit/e8fffa214525393ce37c236fcc3f7093014764bc)
 · [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
 · [Espressif's fixed fork](https://github.com/espressif/mbedtls/tree/7a40aa86cb66a1cfff0bddd22b9cce5378c69ffc)
 
@@ -471,7 +484,12 @@ Registry packages are pinned by the project manifests and lockfile.
 
 Build the optional desktop client from the repository root with
 `docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools`. The
-Debian 13 image builds Mbed TLS 3.6.8 and tests `/usr/local/bin/epskc_commissioner`
-against a loopback peer. The client allows five seconds for each reply and
+Debian 13 image builds Mbed TLS 4.1.2 LTS with its pinned TF-PSA-Crypto library
+and tests `/usr/local/bin/epskc_commissioner` against a loopback peer. All six
+exchanges use DTLS 1.2 with EC-JPAKE and AES-128-CCM-8.
+The client allows five seconds for each reply and
 exits with a nonzero status if the petition or dataset exchange fails.
 ESP-IDF supplies the firmware's separate Mbed TLS implementation.
+
+To run the three upstream DTLS handshake scenarios after building the image, use
+`docker run --rm --network none cores3-desktop-commissioner /src/mbedtls/tests/ssl-opt.sh --filter "ECJPAKE: working, DTLS" --min 3`.

@@ -13,6 +13,7 @@ rm -rf /work/main /work/rcp
 cp -r /host/main /host/rcp /work/
 mkdir -p /work/tools
 cp /host/tools/{meshcop_codec.h,openthread-candidate.cmake,openthread-pin.json,prepare_openthread.py,openthread-idf.patch} /work/tools/
+cp /host/tools/rcp-serial-flasher-v2.patch /work/tools/
 cp /host/CMakeLists.txt /host/partitions.csv /host/sdkconfig.defaults /host/dependencies.lock /work/
 if [ -n "${CORES3_SOURCE_VERSION:-}" ]; then
     echo "$CORES3_SOURCE_VERSION" > /work/version.txt

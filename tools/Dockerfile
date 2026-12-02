@@ -10,40 +10,37 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-# --recurse-submodules: 3.6.x needs the `framework` submodule or the build aborts.
-RUN git clone --depth 1 --branch mbedtls-3.6.8 --recurse-submodules --shallow-submodules \
+# The release commit pins the framework and TF-PSA-Crypto submodules as well.
+RUN git clone --depth 1 --branch mbedtls-4.1.2 --recurse-submodules --shallow-submodules \
         https://github.com/Mbed-TLS/mbedtls.git \
- && test "$(git -C mbedtls rev-parse HEAD)" = 82e69999f91126589a28b70dd75b69fbcabe2711
+ && test "$(git -C mbedtls rev-parse HEAD)" = 8808d31cdffb1a2c82645a531a96a0f26dd3e8c3
 
 WORKDIR /src/mbedtls
-# EC-JPAKE: the key exchange itself, plus the raw primitive.
+# The TLS key exchange uses TF-PSA-Crypto's J-PAKE primitive.
 RUN python3 scripts/config.py set MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED \
- && python3 scripts/config.py set MBEDTLS_ECJPAKE_C \
- && python3 scripts/config.py set MBEDTLS_SSL_PROTO_DTLS \
- && python3 scripts/config.py set MBEDTLS_SSL_DTLS_ANTI_REPLAY \
- && python3 scripts/config.py set MBEDTLS_SSL_DTLS_HELLO_VERIFY \
- && python3 scripts/config.py set MBEDTLS_CCM_C \
- && python3 scripts/config.py set MBEDTLS_ECP_DP_SECP256R1_ENABLED
+ && python3 scripts/config.py set PSA_WANT_ALG_JPAKE
 
-# No pipe here: piping to tail would mask a compile failure behind tail's exit code.
-RUN make -j"$(nproc)" no_test
+# An in-tree build puts the example clients and test helpers where ssl-opt.sh expects them.
+RUN cmake -S . -B . -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=OFF \
+ && cmake --build . --parallel "$(nproc)" \
+ && cmake --install .
 
 # Check the compiled configuration. All of these features are required by the
 # commissioner's Thread DTLS ciphersuite.
-RUN set -e; for feature in MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED MBEDTLS_ECJPAKE_C \
+RUN set -e; for feature in MBEDTLS_KEY_EXCHANGE_ECJPAKE_ENABLED PSA_WANT_ALG_JPAKE \
         MBEDTLS_SSL_PROTO_TLS1_2 MBEDTLS_SSL_PROTO_DTLS MBEDTLS_SSL_DTLS_ANTI_REPLAY \
-        MBEDTLS_SSL_DTLS_HELLO_VERIFY MBEDTLS_CCM_C MBEDTLS_ECP_DP_SECP256R1_ENABLED; do \
+        MBEDTLS_SSL_DTLS_HELLO_VERIFY PSA_WANT_ALG_CCM PSA_WANT_KEY_TYPE_AES \
+        PSA_WANT_ECC_SECP_R1_256 PSA_WANT_ALG_SHA_256; do \
         ./programs/test/query_compile_time_config "$feature"; \
     done
 
 COPY epskc_commissioner.c meshcop_codec.h /src/
-RUN cc -O2 -Wall -Wextra -Werror=implicit-function-declaration -Iinclude \
-        /src/epskc_commissioner.c library/libmbedtls.a library/libmbedx509.a \
-        library/libmbedcrypto.a -o /usr/local/bin/epskc_commissioner
+RUN cc -O2 -Wall -Wextra -Werror=implicit-function-declaration /src/epskc_commissioner.c \
+        -lmbedtls -lmbedx509 -ltfpsacrypto -o /usr/local/bin/epskc_commissioner
 
 COPY tests/commissioner_loopback_peer.c test_desktop_commissioner.py /src/
-RUN cc -O2 -Wall -Wextra -Werror -Iinclude /src/commissioner_loopback_peer.c \
-        library/libmbedtls.a library/libmbedx509.a library/libmbedcrypto.a -o /tmp/commissioner_peer \
+RUN --network=none cc -O2 -Wall -Wextra -Werror /src/commissioner_loopback_peer.c \
+        -lmbedtls -lmbedx509 -ltfpsacrypto -o /tmp/commissioner_peer \
  && python3 /src/test_desktop_commissioner.py /usr/local/bin/epskc_commissioner /tmp/commissioner_peer \
  && rm /tmp/commissioner_peer
 

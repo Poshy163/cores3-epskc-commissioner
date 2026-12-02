@@ -13,3 +13,34 @@ dependencies:
     version: "9.6.0~1"
   espressif/esp_rcp_update:
     version: "1.7.0"
+overrides:
+  - espressif/esp-serial-flasher:
+      with:
+        espressif/esp-serial-flasher:
+          version: "2.1.0"
+      reason: "CoreS3 ports esp_rcp_update 1.7.0's UART updater to the v2 loader API."
+  - espressif/esp_video:
+      with:
+        espressif/esp_video:
+          version: "2.6.0"
+      reason: "CoreS3 BSP 4.1.0 pins ~2.0. Use the newer DVP driver on ESP-IDF 6.1."
+  - espressif/esp_codec_dev:
+      with:
+        espressif/esp_codec_dev:
+          version: "1.6.2"
+      reason: "CoreS3 BSP 4.1.0 declares ~1.5 for its optional audio helpers."
+  - espressif/esp_encrypted_img:
+      with:
+        espressif/esp_encrypted_img:
+          version: "2.7.2"
+      reason: "ESP-Matter 1.6.1 pins 2.7.0. Use the decryption buffer leak fix."
+  - espressif/sensor_hub:
+      with:
+        espressif/sensor_hub:
+          version: "0.2.0"
+      reason: "Use the new sensor API without the unused BMI270 registration adapter."
+  - espressif/cmake_utilities:
+      with:
+        espressif/cmake_utilities:
+          version: "1.4.1"
+      reason: "The managed display and camera components use the package version helper."

@@ -32,9 +32,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build and test the desktop commissioner on loopback
+      - name: Build the desktop commissioner and check six loopback exchanges
         run: docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools
-      - name: Negotiate DTLS EC-JPAKE on loopback
+      - name: Check three upstream DTLS EC-JPAKE handshakes
         # The upstream scenarios force TLS-ECJPAKE-WITH-AES-128-CCM-8 for the
         # client. Cover HelloVerify cookies, no cookies, and a quiet exchange.
         run: >-

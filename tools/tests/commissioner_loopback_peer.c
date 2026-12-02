@@ -9,11 +9,10 @@
 #include <sys/socket.h>
 #endif
 
-#include "mbedtls/ctr_drbg.h"
-#include "mbedtls/entropy.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/timing.h"
+#include "psa/crypto.h"
 
 static void check(int ret, const char *operation)
 {
@@ -59,25 +58,20 @@ int main(int argc, char **argv)
     const char *mode = argv[1];
     const int silent_petition = strcmp(mode, "silent-petition") == 0;
     const int silent_dataset = strcmp(mode, "silent-dataset") == 0;
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context rng;
     mbedtls_net_context listener, client;
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     mbedtls_timing_delay_context timer = {0};
     static const unsigned char password[] = "123456789";
     static const int suites[] = {MBEDTLS_TLS_ECJPAKE_WITH_AES_128_CCM_8, 0};
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&rng);
     mbedtls_net_init(&listener);
     mbedtls_net_init(&client);
     mbedtls_ssl_config_init(&conf);
     mbedtls_ssl_init(&ssl);
 
-    check(mbedtls_ctr_drbg_seed(&rng, mbedtls_entropy_func, &entropy, NULL, 0), "seed");
+    check(psa_crypto_init(), "PSA crypto init");
     check(mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_SERVER,
           MBEDTLS_SSL_TRANSPORT_DATAGRAM, MBEDTLS_SSL_PRESET_DEFAULT), "config");
-    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &rng);
     mbedtls_ssl_conf_ciphersuites(&conf, suites);
     mbedtls_ssl_conf_dtls_cookies(&conf, NULL, NULL, NULL);
     mbedtls_ssl_conf_read_timeout(&conf, (silent_petition || silent_dataset) ? 8000 : 2000);
@@ -139,7 +133,6 @@ int main(int argc, char **argv)
     mbedtls_net_free(&listener);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
-    mbedtls_ctr_drbg_free(&rng);
-    mbedtls_entropy_free(&entropy);
+    mbedtls_psa_crypto_free();
     return 0;
 }
