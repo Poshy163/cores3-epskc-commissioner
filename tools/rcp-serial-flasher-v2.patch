@@ -8,7 +8,18 @@
  #include <stdio.h>
  #include <string.h>
  
-@@ -42,23 +43,20 @@
+@@ -22,6 +23,10 @@
+ #include "driver/uart.h"
+ 
+ #define RCP_UPDATE_MAX_RETRY 3
++#define RCP_ROM_BLOCK_SIZE 1024U
++#define RCP_FLASH_SECTOR_SIZE 4096U
++#define RCP_IMAGE_COUNT 3
++_Static_assert(RCP_FLASH_SECTOR_SIZE % RCP_ROM_BLOCK_SIZE == 0, "ROM blocks must divide a flash sector");
+ #define RCP_VERIFIED_FLAG (1 << 5)
+ #define RCP_SEQ_KEY "rcp_seq"
+ #define TAG "RCP_UPDATE"
+@@ -42,23 +47,20 @@
  
  static esp_rcp_update_handle s_handle;
  
@@ -36,37 +47,48 @@
      }
      return ESP_LOADER_SUCCESS;
  }
-@@ -113,13 +111,18 @@
+@@ -113,13 +115,25 @@
      return ESP_OK;
  }
  
 -static esp_loader_error_t flash_binary(FILE *firmware, size_t size, size_t address)
-+static esp_loader_error_t flash_binary(esp_loader_t *loader, FILE *firmware, size_t size, size_t address)
++typedef struct {
++    esp_rcp_subfile_info_t source;
++    uint32_t address;
++    uint32_t wire_size;
++} rcp_flash_image_t;
++
++static esp_loader_error_t flash_binary(esp_loader_t *loader, FILE *firmware, const rcp_flash_image_t *image)
  {
      esp_loader_error_t err;
-     static uint8_t payload[1024];
+-    static uint8_t payload[1024];
++    static uint8_t payload[RCP_ROM_BLOCK_SIZE];
++    size_t size = image->source.size;
  
      ESP_LOGI(TAG, "Erasing flash (this may take a while)...");
 -    err = esp_loader_flash_start(address, size, sizeof(payload));
 +    esp_loader_flash_cfg_t flash = {
-+        .offset = address,
-+        .image_size = size,
++        .offset = image->address,
++        .image_size = image->wire_size,
 +        .block_size = sizeof(payload),
 +    };
 +    err = esp_loader_flash_start(loader, &flash);
      ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "Failed to erase flash, error: %d", err);
      ESP_LOGI(TAG, "Start programming");
  
-@@ -133,7 +136,7 @@
+@@ -133,7 +147,10 @@
          ESP_RETURN_ON_FALSE(bytes_read == to_read, ESP_LOADER_ERROR_FAIL, TAG, "read failed, read: %d target: %d",
                              bytes_read, to_read);
  
 -        err = esp_loader_flash_write(payload, to_read);
-+        err = esp_loader_flash_write(loader, &flash, payload, to_read);
++        /* The H2 ROM expects the full declared block on every FLASH_DATA command.
++         * Verify exactly what was sent, including erased-value padding in the last block. */
++        memset(payload + to_read, 0xff, sizeof(payload) - to_read);
++        err = esp_loader_flash_write(loader, &flash, payload, sizeof(payload));
          ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "Packet could not be written! Error %d", err);
  
          size -= to_read;
-@@ -147,7 +150,7 @@
+@@ -147,7 +164,7 @@
  
      ESP_LOGI(TAG, "Finished programming");
  
@@ -75,34 +97,76 @@
      ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "MD5 does not match. err: %d", err);
      ESP_LOGI(TAG, "Flash verified");
  
-@@ -228,64 +231,78 @@
+@@ -228,64 +245,120 @@
  }
  #endif
  
++/* The image packer writes a table followed by nonoverlapping subfiles. Check the
++ * complete bundle before the first erase, including any short final source. */
++static esp_err_t read_flash_images(FILE *fp, rcp_flash_image_t images[RCP_IMAGE_COUNT])
++{
++    ESP_RETURN_ON_FALSE(fseek(fp, 0, SEEK_END) == 0, ESP_FAIL, TAG, "Cannot size RCP bundle");
++    long length = ftell(fp);
++    ESP_RETURN_ON_FALSE(length >= 0 && fseek(fp, 0, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot read RCP bundle");
++    esp_rcp_subfile_info_t header;
++    ESP_RETURN_ON_FALSE(fread(&header, sizeof(header), 1, fp) == 1 && header.tag == FILETAG_IMAGE_HEADER &&
++                        header.size % sizeof(header) == 0 && header.size / sizeof(header) <= MAX_SUBFILE_INFO,
++                        ESP_FAIL, TAG, "Invalid RCP bundle header");
++    uint64_t previous_end = header.size;
++    esp_rcp_subfile_info_t flash_args = {0};
++    for (size_t i = 1; i < header.size / sizeof(header); ++i) {
++        esp_rcp_subfile_info_t file;
++        ESP_RETURN_ON_FALSE(fread(&file, sizeof(file), 1, fp) == 1, ESP_FAIL, TAG, "Truncated RCP header");
++        uint64_t end = (uint64_t)file.offset + file.size;
++        ESP_RETURN_ON_FALSE(file.offset >= previous_end && end <= (uint64_t)length,
++                            ESP_FAIL, TAG, "Invalid RCP source range");
++        previous_end = end;
++        if (file.tag == FILETAG_RCP_FLASH_ARGS) {
++            ESP_RETURN_ON_FALSE(!flash_args.size, ESP_FAIL, TAG, "Duplicate flash arguments");
++            flash_args = file;
++        } else if (file.tag >= FILETAG_RCP_BOOTLOADER && file.tag <= FILETAG_RCP_FIRMWARE) {
++            rcp_flash_image_t *image = &images[file.tag - FILETAG_RCP_BOOTLOADER];
++            ESP_RETURN_ON_FALSE(file.size && !image->source.size, ESP_FAIL, TAG, "Invalid RCP image entry");
++            image->source = file;
++        }
++    }
++    rcp_flash_arg_t args[RCP_IMAGE_COUNT];
++    ESP_RETURN_ON_FALSE(flash_args.size == sizeof(args) && fseek(fp, flash_args.offset, SEEK_SET) == 0 &&
++                        fread(args, sizeof(args), 1, fp) == 1, ESP_FAIL, TAG, "Missing RCP flash arguments");
++    for (size_t i = 0; i < RCP_IMAGE_COUNT; ++i) {
++        ESP_RETURN_ON_FALSE(args[i].tag >= FILETAG_RCP_BOOTLOADER && args[i].tag <= FILETAG_RCP_FIRMWARE &&
++                            args[i].offset % RCP_FLASH_SECTOR_SIZE == 0, ESP_FAIL, TAG, "Invalid RCP flash target");
++        rcp_flash_image_t *image = &images[args[i].tag - FILETAG_RCP_BOOTLOADER];
++        ESP_RETURN_ON_FALSE(image->source.size && !image->wire_size, ESP_FAIL, TAG, "Missing or repeated RCP image");
++        /* Sector-aligned starts and four ROM blocks per sector keep padding in
++         * the same final sector as the source. Use 64 bits before narrowing. */
++        uint64_t blocks = ((uint64_t)image->source.size + RCP_ROM_BLOCK_SIZE - 1) / RCP_ROM_BLOCK_SIZE;
++        uint64_t wire_size = blocks * RCP_ROM_BLOCK_SIZE;
++        ESP_RETURN_ON_FALSE(args[i].offset + wire_size <= UINT32_MAX, ESP_FAIL, TAG, "RCP flash range overflow");
++        image->address = args[i].offset;
++        image->wire_size = (uint32_t)wire_size;
++    }
++    for (size_t i = 1; i < RCP_IMAGE_COUNT; ++i) {
++        ESP_RETURN_ON_FALSE(images[i - 1].address + images[i - 1].wire_size <= images[i].address,
++                            ESP_FAIL, TAG, "Overlapping RCP flash regions");
++    }
++    return ESP_OK;
++}
++
 +static esp_err_t flash_rcp_images(esp_loader_t *loader, FILE *fp)
 +{
-+    esp_rcp_subfile_info_t subfile;
-+    ESP_RETURN_ON_ERROR(seek_to_subfile(fp, FILETAG_RCP_FLASH_ARGS, &subfile), TAG, "Missing flash arguments");
-+    ESP_RETURN_ON_FALSE(subfile.size && subfile.size % sizeof(rcp_flash_arg_t) == 0,
-+                        ESP_FAIL, TAG, "Invalid flash arguments");
-+    const size_t count = subfile.size / sizeof(rcp_flash_arg_t);
-+    for (size_t i = 0; i < count; ++i) {
-+        rcp_flash_arg_t args;
-+        ESP_RETURN_ON_FALSE(fread(&args, sizeof(args), 1, fp) == 1, ESP_FAIL, TAG, "Missing flash argument");
-+        long next = ftell(fp);
-+        ESP_RETURN_ON_FALSE(next >= 0, ESP_FAIL, TAG, "Cannot locate next flash argument");
-+        ESP_RETURN_ON_ERROR(seek_to_subfile(fp, args.tag, &subfile), TAG, "Missing image for tag %" PRIu32, args.tag);
-+        ESP_RETURN_ON_FALSE(subfile.size, ESP_FAIL, TAG, "Empty flash image");
++    rcp_flash_image_t images[RCP_IMAGE_COUNT] = {0};
++    ESP_RETURN_ON_ERROR(read_flash_images(fp, images), TAG, "Invalid RCP bundle");
++    for (size_t i = 0; i < RCP_IMAGE_COUNT; ++i) {
 +        for (int attempt = 0; ; ++attempt) {
-+            if (flash_binary(loader, fp, subfile.size, args.offset) == ESP_LOADER_SUCCESS) {
++            ESP_RETURN_ON_FALSE(fseek(fp, images[i].source.offset, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot seek to image");
++            if (flash_binary(loader, fp, &images[i]) == ESP_LOADER_SUCCESS) {
 +                break;
 +            }
 +            ESP_RETURN_ON_FALSE(attempt < RCP_UPDATE_MAX_RETRY, ESP_FAIL, TAG,
-+                                "Failed to flash image at 0x%" PRIx32, args.offset);
-+            ESP_LOGW(TAG, "Retrying image at 0x%" PRIx32, args.offset);
-+            ESP_RETURN_ON_FALSE(fseek(fp, subfile.offset, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot rewind image");
++                                "Failed to flash image at 0x%" PRIx32, images[i].address);
++            ESP_LOGW(TAG, "Retrying image at 0x%" PRIx32, images[i].address);
 +        }
-+        ESP_RETURN_ON_FALSE(fseek(fp, next, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot read next flash argument");
 +    }
 +    return ESP_OK;
 +}

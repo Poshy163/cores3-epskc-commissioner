@@ -5,12 +5,13 @@
 #include "esp32_port.h"
 #include "esp_rcp_update.h"
 
-enum failure { NONE, INIT, CONNECT, CHIP, RATE, ERASE_ONCE, WRITE_ALWAYS, MD5_ONCE, MD5_ALWAYS };
+enum failure { NONE, INIT, CONNECT, CHIP, RATE, ERASE_ONCE, WRITE_ALWAYS, MD5_ONCE, MD5_ALWAYS, BAD_BUNDLE };
 static enum failure failure;
 static unsigned image, written, starts[3], baud_changes, resets, releases;
 static esp_loader_t *active;
 static const uint32_t addresses[] = {0, 0x8000, 0x10000};
-static const uint32_t sizes[] = {1028, 32, 2052};
+static const uint32_t sizes[] = {1028, 3072, 4092};
+static const uint32_t wire_sizes[] = {2048, 3072, 4096};
 static const esp32_port_t *uart;
 const esp_loader_port_ops_t esp32_uart_ops = {0};
 
@@ -48,7 +49,7 @@ esp_loader_error_t esp_loader_change_transmission_rate(esp_loader_t *loader, uin
 esp_loader_error_t esp_loader_flash_start(esp_loader_t *loader, esp_loader_flash_cfg_t *cfg)
 {
     assert(loader == active && image < 3 && !cfg->skip_verify);
-    assert(cfg->offset == addresses[image] && cfg->image_size == sizes[image] && cfg->block_size == 1024);
+    assert(cfg->offset == addresses[image] && cfg->image_size == wire_sizes[image] && cfg->block_size == 1024);
     ++starts[image];
     written = 0;
     if (failure == ERASE_ONCE && image == 1 && starts[image] == 1) return ESP_LOADER_ERROR_FAIL;
@@ -59,11 +60,11 @@ esp_loader_error_t esp_loader_flash_write(esp_loader_t *loader, esp_loader_flash
                                           const void *data, uint32_t size)
 {
     assert(loader == active && cfg->offset == addresses[image]);
-    uint32_t remaining = cfg->image_size - written;
-    assert(size == (remaining < 1024 ? remaining : 1024));
+    assert(size == 1024 && written + size <= wire_sizes[image]);
     const uint8_t *bytes = data;
     for (unsigned i = 0; i < size; ++i) {
-        assert(bytes[i] == (uint8_t)(written + i + (image + 2) * 31));
+        uint8_t expected = written + i < sizes[image] ? (uint8_t)(written + i + (image + 2) * 31) : 0xff;
+        assert(bytes[i] == expected);
     }
     if (failure == WRITE_ALWAYS && image == 2 && written == 1024) return ESP_LOADER_ERROR_TIMEOUT;
     written += size;
@@ -72,7 +73,7 @@ esp_loader_error_t esp_loader_flash_write(esp_loader_t *loader, esp_loader_flash
 
 esp_loader_error_t esp_loader_flash_finish(esp_loader_t *loader, esp_loader_flash_cfg_t *cfg)
 {
-    assert(loader == active && written == sizes[image] && cfg->image_size == written && !cfg->skip_verify);
+    assert(loader == active && written == wire_sizes[image] && cfg->image_size == written && !cfg->skip_verify);
     if (image == 1 && (failure == MD5_ALWAYS || (failure == MD5_ONCE && starts[image] == 1))) {
         return ESP_LOADER_ERROR_FAIL;
     }
@@ -134,11 +135,16 @@ static void run(enum failure mode, uint32_t rate)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 2) {
+        assert(strcmp(argv[1], "bad-bundle") == 0);
+        run(BAD_BUNDLE, 460800);
+        return 0;
+    }
     for (enum failure mode = NONE; mode <= MD5_ALWAYS; ++mode) {
         run(mode, 460800);
     }
     run(NONE, 0);
-    puts("PASS RCP loader v2: three verified images, baud rates, target check, retries and UART cleanup");
+    puts("PASS RCP loader v2: verified ROM block padding, baud rates, target check, retries and UART cleanup");
 }
