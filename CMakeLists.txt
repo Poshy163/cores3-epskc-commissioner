@@ -34,6 +34,21 @@ project(epskc_commissioner)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.lock")
 
+# The CoreS3 BSP unconditionally pulls its optional BMI270 sensor into the
+# image using -u. This appliance reads the S3 die temperature and the PMIC.
+# Omit the unused sensor-hub v1 adapter and the BSP entry point that calls it.
+idf_component_get_property(bmi270_lib espressif__bmi270 COMPONENT_LIB)
+get_target_property(bmi270_sources ${bmi270_lib} SOURCES)
+list(FILTER bmi270_sources EXCLUDE REGEX "(^|/)bmi270_sensor_hub[.]c$")
+set_property(TARGET ${bmi270_lib} PROPERTY SOURCES "${bmi270_sources}")
+get_target_property(bmi270_links ${bmi270_lib} INTERFACE_LINK_LIBRARIES)
+list(REMOVE_ITEM bmi270_links "-u bmi270_impl_init")
+set_property(TARGET ${bmi270_lib} PROPERTY INTERFACE_LINK_LIBRARIES "${bmi270_links}")
+idf_component_get_property(bsp_lib espressif__m5stack_core_s3 COMPONENT_LIB)
+get_target_property(bsp_sources ${bsp_lib} SOURCES)
+list(FILTER bsp_sources EXCLUDE REGEX "(^|/)bsp_sensors[.]c$")
+set_property(TARGET ${bsp_lib} PROPERTY SOURCES "${bsp_sources}")
+
 # ESP-Matter 1.6.1's legacy command dispatcher retains lighting callbacks even
 # when those clusters are disabled. Its unconditional lighting codegen sources
 # use Scenes helpers that the managed build omits when Scenes is disabled.

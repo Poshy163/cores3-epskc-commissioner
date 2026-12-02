@@ -403,9 +403,16 @@ changed `CONFIG_OPENTHREAD_PLATFORM_MSGPOOL_MANAGEMENT` to default off, so
 The CoreS3 BSP 4.1.0 specifies `esp_video ~2.0`. The S3 manifest overrides
 that dependency with Espressif's `esp_video 2.6.0` for its DVP camera fixes
 on ESP-IDF 6.x. Its dependencies resolve to `esp_cam_sensor 2.7.0` and
-`usb_host_uvc 2.6.1`. The onboard GC0308 uses DVP and captures 320×240
+`usb_host_uvc 2.6.1`. The onboard GC0308 uses DVP and captures 320Ã—240
 grayscale frames for QR scanning. Remove the override once the BSP supports
 the selected camera stack.
+
+The S3 lock uses `esp_codec_dev 1.6.2`, `esp_encrypted_img 2.7.2`,
+`sensor_hub 0.2.0` and `cmake_utilities 1.4.1` through registry overrides.
+Audio and encrypted OTA are dependencies of the board and Matter packages.
+The application omits the unused BMI270 registration and its sensor-hub
+adapter, the VGA camera mode, and LVGL widgets outside the device's screens.
+The die temperature and battery readings use separate drivers.
 
 **Firmware security follow-up (2 December 2026).** ESP-IDF 6.1.1 and its
 `release/v6.1` branch still use Espressif's Mbed TLS 4.1.1. Espressif's
@@ -414,8 +421,8 @@ equivalent backport in a supported ESP-IDF release, then rebuild both images.
 Device-specific exposure remains unverified. The desktop commissioner already
 uses the fixed Mbed TLS 3.6.8 release.
 [Mbed TLS advisory](https://mbed-tls.readthedocs.io/en/latest/security-advisories/mbedtls-security-advisory-2026-11-ecjpake-buffer-overflow/)
-· [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
-· [Espressif's fixed fork](https://github.com/espressif/mbedtls/tree/7a40aa86cb66a1cfff0bddd22b9cce5378c69ffc)
+Â· [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
+Â· [Espressif's fixed fork](https://github.com/espressif/mbedtls/tree/7a40aa86cb66a1cfff0bddd22b9cce5378c69ffc)
 
 Project CMake supplies the Scenes helpers required by ESP-Matter 1.6.1's legacy
 command dispatcher when unused lighting/Scenes clusters are disabled. The
