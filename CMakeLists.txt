@@ -28,6 +28,7 @@ set(PROJECT_VER "${FW_VERSION}")
 include(tools/openthread-candidate.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(epskc_commissioner)
+include(main/mbedtls-backport.cmake)
 
 # ESP-IDF resolves managed components during configuration. A lockfile-only
 # update must also trigger that step in an existing Ninja build directory.
