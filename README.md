@@ -398,10 +398,14 @@ compatible transitive graph. ESP-Matter 1.6.1 itself is tested against ESP-IDF
 6.0.2; this firmware runs 6.1.1 after building and passing the same device
 checks on both 6.0.3 and 6.1.1 (see `UPGRADE-2026-11-20.md`). ESP-IDF 6.1
 changed `CONFIG_OPENTHREAD_PLATFORM_MSGPOOL_MANAGEMENT` to default off, so
-`sdkconfig.defaults` pins it on to keep OpenThread's message buffers in PSRAM. The upstream BSP still requires `esp_video ~2.0`
-and `esp_codec_dev ~1.5`; retain those supported ranges rather than overriding
-them to newer video/audio releases. Camera scanning handles mirrored QR codes
-without depending on an internal video sensor accessor.
+`sdkconfig.defaults` pins it on to keep OpenThread's message buffers in PSRAM.
+
+The CoreS3 BSP 4.1.0 specifies `esp_video ~2.0`. The S3 manifest overrides
+that dependency with Espressif's `esp_video 2.6.0` for its DVP camera fixes
+on ESP-IDF 6.x. Its dependencies resolve to `esp_cam_sensor 2.7.0` and
+`usb_host_uvc 2.6.1`. The onboard GC0308 uses DVP and captures 320×240
+grayscale frames for QR scanning. Remove the override once the BSP supports
+the selected camera stack.
 
 **Firmware security follow-up (2 December 2026).** ESP-IDF 6.1.1 and its
 `release/v6.1` branch still use Espressif's Mbed TLS 4.1.1. Espressif's
