@@ -1,10 +1,5 @@
 name: Build and validate firmware
 description: Test host code, build the H2 radio and S3 host, and verify the complete image set.
-inputs:
-  openthread-candidate:
-    description: Set to 1 to compile and verify the pinned experimental OpenThread core.
-    default: '0'
-    required: false
 runs:
   using: composite
   steps:
@@ -17,10 +12,7 @@ runs:
         python3 -B tools/test_openthread_update.py
     - name: Build with ESP-IDF
       uses: espressif/esp-idf-ci-action@v1
-      env:
-        CORES3_OPENTHREAD_CANDIDATE: ${{ inputs.openthread-candidate }}
       with:
         esp_idf_version: v6.1.1
         target: esp32s3
-        extra_docker_args: -e CORES3_OPENTHREAD_CANDIDATE
         command: bash .github/scripts/build-firmware.sh

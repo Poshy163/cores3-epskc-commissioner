@@ -8,9 +8,7 @@ rcp_epoch=${rcp_epoch:-$(git log -1 --format=%ct)}
 SOURCE_DATE_EPOCH="$rcp_epoch" IDF_TARGET=esp32h2 idf.py -C rcp -B "$PWD/build-rcp" \
     -D SDKCONFIG="$PWD/build-rcp/sdkconfig" -D RCP_SOURCE_DATE_EPOCH="$rcp_epoch" build
 idf.py -B build -DRCP_BUILD_DIR="$PWD/build-rcp" build
-if [[ "${CORES3_OPENTHREAD_CANDIDATE:-0}" == 1 ]]; then
-    python tools/check_openthread_build.py build-rcp build
-fi
+python tools/check_openthread_build.py build-rcp build
 mkdir -p firmware
 cp build/bootloader/bootloader.bin firmware/bootloader.bin
 cp build/partition_table/partition-table.bin firmware/partition-table.bin

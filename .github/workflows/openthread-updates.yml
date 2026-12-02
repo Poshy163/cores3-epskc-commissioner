@@ -64,8 +64,6 @@ jobs:
       - name: Validate firmware with the candidate on both targets
         if: steps.candidate.outputs.build == 'true'
         uses: ./.github/actions/build-firmware
-        with:
-          openthread-candidate: '1'
       - name: Save candidate pin, manifest and images
         if: steps.candidate.outputs.build == 'true'
         uses: actions/upload-artifact@v7

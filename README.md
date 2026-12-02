@@ -450,31 +450,22 @@ Wi-Fi failure paths and settings logic on a host. Use `--cc path/to/zig.exe` on
 Windows if Zig is your host compiler. These tests and the layout check also run
 in CI; they do not replace device commissioning, reconnect or camera tests.
 
-### Testing a newer OpenThread release
+### OpenThread builds and updates
 
-The normal build uses ESP-IDF 6.1.1's OpenThread revision `43cc05a9bcf7`.
-For a local trial, run this command from PowerShell with Docker Desktop running.
-It sets the candidate option for the child process and builds both the ESP32-S3
-host and the ESP32-H2 radio.
-
-```powershell
-powershell -NoProfile -Command { $env:CORES3_OPENTHREAD_CANDIDATE = '1'; .\build.ps1 }
-```
-
-`tools/openthread-pin.json` records the upstream release tag and exact commit.
-Both targets use the same OpenThread core with ESP-IDF's platform adapter.
-The H2 keeps this project's ACK-length fix. The Docker build uses a separate
-volume and places the images in `dist/openthread-candidate/`. Hardware checks
-include reading back the H2 version over UART, verifying Thread reattachment
-and traffic, commissioning through a real border agent, and checking routing
-between Wi-Fi and Thread.
+The ESP32-S3 host and ESP32-H2 radio both build OpenThread **v2026.12.0**
+(`bc967cb5ef3f`) by default. `tools/openthread-pin.json` records the release
+tag and full commit. The build fetches the pinned source on first use and
+applies the ESP-IDF platform adapter with the H2 ACK-length fix. The H2 version
+includes both the core revision and adapter fingerprint. A normal Docker build
+writes the images to `dist/`.
 
 Dependabot checks GitHub Actions and the esptool Python requirement weekly.
 The **OpenThread release candidate** workflow checks upstream stable releases
-each Monday and can also be run manually. It builds and verifies both targets
-and uploads the pin, images and manifest for review. The regular firmware
-workflow publishes the ESP-IDF build on `main`. ESP Component Registry
-packages remain managed through the project manifests and lockfile.
+each Monday and can also run manually. It builds both targets with the proposed
+pin and uploads the images and manifest for review. To promote a release,
+update the checked-in pin through a pull request. The main firmware workflow
+verifies the source revision on both targets before publishing. ESP Component
+Registry packages are pinned by the project manifests and lockfile.
 
 ### Desktop commissioner
 

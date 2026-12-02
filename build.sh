@@ -56,17 +56,14 @@ fi
 # since CMake fixes the timestamp when it configures (see rcp/CMakeLists.txt).
 rcp_epoch=${CORES3_RCP_EPOCH:-$(git -C /host log -1 --format=%ct -- rcp 2>/dev/null || true)}
 [ -n "$rcp_epoch" ] || rcp_epoch=$(git -C /host log -1 --format=%ct 2>/dev/null || date +%s)
-ot_candidate=OFF
-if [[ ${CORES3_OPENTHREAD_CANDIDATE:-0} == 1 ]]; then ot_candidate=ON; fi
 SOURCE_DATE_EPOCH="$rcp_epoch" IDF_TARGET=esp32h2 \
     idf.py -C /work/rcp -B /work/build-rcp -D SDKCONFIG=/work/build-rcp/sdkconfig \
-        -D RCP_SOURCE_DATE_EPOCH="$rcp_epoch" -D CORES3_OPENTHREAD_CANDIDATE="$ot_candidate" build
+        -D RCP_SOURCE_DATE_EPOCH="$rcp_epoch" build
 
-idf.py -DSDKCONFIG_DEFAULTS="$DEFAULTS" -DRCP_BUILD_DIR=/work/build-rcp \
-    -D CORES3_OPENTHREAD_CANDIDATE="$ot_candidate" build
+idf.py -DSDKCONFIG_DEFAULTS="$DEFAULTS" -DRCP_BUILD_DIR=/work/build-rcp build
+python /host/tools/check_openthread_build.py /work/build-rcp /work/build
 
 dist=/host/dist
-if [[ "$ot_candidate" == ON ]]; then dist="$dist/openthread-candidate"; fi
 mkdir -p "$dist/bootloader" "$dist/partition_table"
 cp build/flash_args "$dist/"
 cp build/bootloader/bootloader.bin "$dist/bootloader/"
