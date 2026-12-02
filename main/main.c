@@ -1963,8 +1963,9 @@ void app_main(void)
     if (remote_admin_init() != ESP_OK) {
         ESP_LOGW(TAG, "remote management unavailable; local setup/recovery required");
     }
-    if (power_log_init() != ESP_OK) {
-        ESP_LOGW(TAG, "battery history unavailable: no PSRAM buffer");
+    err = power_log_init();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "battery history unavailable: %s", esp_err_to_name(err));
     }
 
     /* Display first, so boot progress is visible on the LCD rather than

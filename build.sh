@@ -11,6 +11,8 @@ git config --global --add safe.directory /host 2>/dev/null || true
 
 rm -rf /work/main /work/rcp
 cp -r /host/main /host/rcp /work/
+mkdir -p /work/tools
+cp /host/tools/meshcop_codec.h /work/tools/
 cp /host/CMakeLists.txt /host/partitions.csv /host/sdkconfig.defaults /host/dependencies.lock /work/
 v=$(git -C /host rev-parse --short=7 HEAD 2>/dev/null || echo unknown); git -C /host diff --quiet HEAD 2>/dev/null || v="${v}*"; echo "$v" > /work/version.txt
 if [ -f /host/sdkconfig.debug ]; then

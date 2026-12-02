@@ -28,6 +28,11 @@ set(PROJECT_VER "${FW_VERSION}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(epskc_commissioner)
 
+# ESP-IDF resolves managed components during configuration. A lockfile-only
+# update must also trigger that step in an existing Ninja build directory.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/dependencies.lock")
+
 # ESP-Matter 1.6.1's legacy command dispatcher retains lighting callbacks even
 # when those clusters are disabled. Its unconditional lighting codegen sources
 # use Scenes helpers that the managed build omits when Scenes is disabled.
