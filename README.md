@@ -418,7 +418,7 @@ The die temperature and battery readings use separate drivers.
 CVE-2026-90469 to a build-directory copy of one source file from ESP-IDF
 6.1.1's Mbed TLS 4.1.1. CMake verifies both source hashes and compiles the
 patched copy into the firmware. Remove the backport when a supported ESP-IDF
-release includes the fix. The desktop commissioner uses Mbed TLS 3.6.8.
+release includes the fix. The desktop commissioner uses upstream Mbed TLS 4.1.2 LTS.
 [Mbed TLS advisory](https://mbed-tls.readthedocs.io/en/latest/security-advisories/mbedtls-security-advisory-2026-11-ecjpake-buffer-overflow/)
 · [Upstream fix](https://github.com/Mbed-TLS/mbedtls/commit/e8fffa214525393ce37c236fcc3f7093014764bc)
 · [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
@@ -482,7 +482,12 @@ Registry packages are pinned by the project manifests and lockfile.
 
 Build the optional desktop client from the repository root with
 `docker build -t cores3-desktop-commissioner -f tools/Dockerfile tools`. The
-Debian 13 image builds Mbed TLS 3.6.8 and tests `/usr/local/bin/epskc_commissioner`
-against a loopback peer. The client allows five seconds for each reply and
+Debian 13 image builds Mbed TLS 4.1.2 LTS with its pinned TF-PSA-Crypto library
+and tests `/usr/local/bin/epskc_commissioner` against a loopback peer. All six
+exchanges use DTLS 1.2 with EC-JPAKE and AES-128-CCM-8.
+The client allows five seconds for each reply and
 exits with a nonzero status if the petition or dataset exchange fails.
 ESP-IDF supplies the firmware's separate Mbed TLS implementation.
+
+To run the three upstream DTLS handshake scenarios after building the image, use
+`docker run --rm --network none cores3-desktop-commissioner /src/mbedtls/tests/ssl-opt.sh --filter "ECJPAKE: working, DTLS" --min 3`.

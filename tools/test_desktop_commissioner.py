@@ -34,6 +34,7 @@ async def run_case(client_path, peer_path, mode):
         assert observed.decode().splitlines() == requests, (mode, observed)
         assert ("POST /c/ag" in output) == expects_dataset, (mode, output)
         assert client.returncode == (0 if mode == "success" else 1), (mode, output)
+        assert "ciphersuite=TLS-ECJPAKE-WITH-AES-128-CCM-8" in output, (mode, output)
         if mode == "success":
             assert "ACTIVE OPERATIONAL DATASET" in output and '"loopback"' in output, output
         else:

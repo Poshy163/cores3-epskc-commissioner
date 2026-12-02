@@ -15,14 +15,12 @@
 #endif
 
 #include "meshcop_codec.h"
-#include "mbedtls/ctr_drbg.h"
-#include "mbedtls/debug.h"
-#include "mbedtls/entropy.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/platform_time.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/ssl_ciphersuites.h"
 #include "mbedtls/timing.h"
+#include "psa/crypto.h"
 
 /* MeshCoP CoAP URIs (ot-commissioner src/library/uri.hpp) */
 #define URI_PETITION   "cp"
@@ -37,7 +35,7 @@ typedef struct {
 static mbedtls_ms_time_t monotonic_ms(void)
 {
 #ifdef _WIN32
-    /* Mbed TLS 3.6.x uses the adjustable system clock on Windows. */
+    /* Use the Windows monotonic clock for the reply deadline. */
     return (mbedtls_ms_time_t) GetTickCount64();
 #else
     return mbedtls_ms_time();
@@ -250,22 +248,16 @@ int main(int argc, char **argv)
     int ret;
     int exit_code = 1;
     transport_t transport = {0};
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context drbg;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
     mbedtls_timing_delay_context timer;
 
     mbedtls_net_init(&transport.net);
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&drbg);
     mbedtls_ssl_init(&ssl);
     mbedtls_ssl_config_init(&conf);
 
-    const char *pers = "epskc";
-    if ((ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
-                                     (const unsigned char *) pers, strlen(pers))) != 0) {
-        printf("!! ctr_drbg_seed: -0x%04x\n", (unsigned) -ret);
+    if ((ret = psa_crypto_init()) != PSA_SUCCESS) {
+        fprintf(stderr, "!! psa_crypto_init: %d\n", ret);
         goto done;
     }
 
@@ -285,7 +277,6 @@ int main(int argc, char **argv)
     static const int ciphers[] = { MBEDTLS_TLS_ECJPAKE_WITH_AES_128_CCM_8, 0 };
     mbedtls_ssl_conf_ciphersuites(&conf, ciphers);
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
 
     if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0) {
         printf("!! ssl_setup: -0x%04x\n", (unsigned) -ret);
@@ -372,7 +363,6 @@ done:
     mbedtls_net_free(&transport.net);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
-    mbedtls_ctr_drbg_free(&drbg);
-    mbedtls_entropy_free(&entropy);
+    mbedtls_psa_crypto_free();
     return exit_code;
 }
