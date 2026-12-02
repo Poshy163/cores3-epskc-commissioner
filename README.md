@@ -413,6 +413,8 @@ Audio and encrypted OTA are dependencies of the board and Matter packages.
 The application omits the unused BMI270 registration and its sensor-hub
 adapter, the VGA camera mode, and LVGL widgets outside the device's screens.
 The die temperature and battery readings use separate drivers.
+The S3 uses esp-serial-flasher 2.1.0 over UART to update and verify the H2
+bootloader, partition table and radio app.
 
 **Firmware ECJPAKE backport.** The S3 build applies the upstream fix for
 CVE-2026-90469 to a build-directory copy of one source file from ESP-IDF
