@@ -14,6 +14,11 @@ dependencies:
   espressif/esp_rcp_update:
     version: "1.7.0"
 overrides:
+  - espressif/esp-serial-flasher:
+      with:
+        espressif/esp-serial-flasher:
+          version: "2.1.0"
+      reason: "CoreS3 ports esp_rcp_update 1.7.0's UART updater to the v2 loader API."
   - espressif/esp_video:
       with:
         espressif/esp_video:

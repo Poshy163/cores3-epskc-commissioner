@@ -113,6 +113,26 @@ if(ot_match EQUAL -1)
 endif()
 
 idf_component_get_property(rcp_update_dir espressif__esp_rcp_update COMPONENT_DIR)
+# esp_rcp_update 1.7.0 uses the serial flasher's removed v1 API. Compile a
+# patched copy of its UART updater while keeping the registry package intact.
+# Remove this block and the manifest override once the updater supports v2.
+idf_component_get_property(rcp_update_lib espressif__esp_rcp_update COMPONENT_LIB)
+set(rcp_source "${rcp_update_dir}/src/esp_rcp_update.c")
+set(rcp_stage "${CMAKE_CURRENT_BINARY_DIR}/cores3-rcp-updater")
+set(rcp_patch "${CMAKE_CURRENT_SOURCE_DIR}/tools/rcp-serial-flasher-v2.patch")
+configure_file("${rcp_source}" "${rcp_stage}/esp_rcp_update.c" COPYONLY)
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+            git apply --no-index --ignore-space-change "${rcp_patch}"
+    WORKING_DIRECTORY "${rcp_stage}" COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rcp_patch}")
+get_target_property(rcp_sources ${rcp_update_lib} SOURCES)
+if(NOT rcp_source IN_LIST rcp_sources)
+    message(FATAL_ERROR "esp_rcp_update sources changed; review the serial flasher v2 port.")
+endif()
+list(REMOVE_ITEM rcp_sources "${rcp_source}")
+set_property(TARGET ${rcp_update_lib} PROPERTY SOURCES ${rcp_sources} "${rcp_stage}/esp_rcp_update.c")
+
 idf_build_get_property(python PYTHON)
 set(rcp_image_dir "${CMAKE_BINARY_DIR}/rcp_fw_image")
 add_custom_command(

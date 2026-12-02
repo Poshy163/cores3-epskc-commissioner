@@ -1,0 +1,199 @@
+--- a/esp_rcp_update.c
++++ b/esp_rcp_update.c
+@@ -7,6 +7,7 @@
+ #include "esp_rcp_update.h"
+ 
+ #include <ctype.h>
++#include <inttypes.h>
+ #include <stdio.h>
+ #include <string.h>
+ 
+@@ -42,23 +43,20 @@
+ 
+ static esp_rcp_update_handle s_handle;
+ 
+-static esp_loader_error_t connect_to_target(target_chip_t target_chip, uint32_t higher_baudrate)
++static esp_loader_error_t connect_to_target(esp_loader_t *loader, target_chip_t target_chip, uint32_t higher_baudrate)
+ {
+     esp_loader_connect_args_t connect_config = ESP_LOADER_CONNECT_DEFAULT();
+ 
+-    esp_loader_error_t err = esp_loader_connect(&connect_config);
++    esp_loader_error_t err = esp_loader_connect(loader, &connect_config);
+     if (err != ESP_LOADER_SUCCESS) {
+         return err;
+     }
+-    if (esp_loader_get_target() != target_chip) {
++    if (esp_loader_get_target(loader) != target_chip) {
+         return ESP_LOADER_ERROR_UNSUPPORTED_CHIP;
+     }
+ 
+     if (higher_baudrate) {
+-        ESP_RETURN_ON_ERROR(esp_loader_change_transmission_rate(higher_baudrate), TAG,
+-                            "Failed to change bootloader baudrate");
+-        ESP_RETURN_ON_ERROR(loader_port_change_transmission_rate(higher_baudrate), TAG,
+-                            "Failed to change local port baudrate");
++        return esp_loader_change_transmission_rate(loader, higher_baudrate);
+     }
+     return ESP_LOADER_SUCCESS;
+ }
+@@ -113,13 +111,18 @@
+     return ESP_OK;
+ }
+ 
+-static esp_loader_error_t flash_binary(FILE *firmware, size_t size, size_t address)
++static esp_loader_error_t flash_binary(esp_loader_t *loader, FILE *firmware, size_t size, size_t address)
+ {
+     esp_loader_error_t err;
+     static uint8_t payload[1024];
+ 
+     ESP_LOGI(TAG, "Erasing flash (this may take a while)...");
+-    err = esp_loader_flash_start(address, size, sizeof(payload));
++    esp_loader_flash_cfg_t flash = {
++        .offset = address,
++        .image_size = size,
++        .block_size = sizeof(payload),
++    };
++    err = esp_loader_flash_start(loader, &flash);
+     ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "Failed to erase flash, error: %d", err);
+     ESP_LOGI(TAG, "Start programming");
+ 
+@@ -133,7 +136,7 @@
+         ESP_RETURN_ON_FALSE(bytes_read == to_read, ESP_LOADER_ERROR_FAIL, TAG, "read failed, read: %d target: %d",
+                             bytes_read, to_read);
+ 
+-        err = esp_loader_flash_write(payload, to_read);
++        err = esp_loader_flash_write(loader, &flash, payload, to_read);
+         ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "Packet could not be written! Error %d", err);
+ 
+         size -= to_read;
+@@ -147,7 +150,7 @@
+ 
+     ESP_LOGI(TAG, "Finished programming");
+ 
+-    err = esp_loader_flash_verify();
++    err = esp_loader_flash_finish(loader, &flash);
+     ESP_RETURN_ON_FALSE(err == ESP_LOADER_SUCCESS, err, TAG, "MD5 does not match. err: %d", err);
+     ESP_LOGI(TAG, "Flash verified");
+ 
+@@ -228,64 +231,78 @@
+ }
+ #endif
+ 
++static esp_err_t flash_rcp_images(esp_loader_t *loader, FILE *fp)
++{
++    esp_rcp_subfile_info_t subfile;
++    ESP_RETURN_ON_ERROR(seek_to_subfile(fp, FILETAG_RCP_FLASH_ARGS, &subfile), TAG, "Missing flash arguments");
++    ESP_RETURN_ON_FALSE(subfile.size && subfile.size % sizeof(rcp_flash_arg_t) == 0,
++                        ESP_FAIL, TAG, "Invalid flash arguments");
++    const size_t count = subfile.size / sizeof(rcp_flash_arg_t);
++    for (size_t i = 0; i < count; ++i) {
++        rcp_flash_arg_t args;
++        ESP_RETURN_ON_FALSE(fread(&args, sizeof(args), 1, fp) == 1, ESP_FAIL, TAG, "Missing flash argument");
++        long next = ftell(fp);
++        ESP_RETURN_ON_FALSE(next >= 0, ESP_FAIL, TAG, "Cannot locate next flash argument");
++        ESP_RETURN_ON_ERROR(seek_to_subfile(fp, args.tag, &subfile), TAG, "Missing image for tag %" PRIu32, args.tag);
++        ESP_RETURN_ON_FALSE(subfile.size, ESP_FAIL, TAG, "Empty flash image");
++        for (int attempt = 0; ; ++attempt) {
++            if (flash_binary(loader, fp, subfile.size, args.offset) == ESP_LOADER_SUCCESS) {
++                break;
++            }
++            ESP_RETURN_ON_FALSE(attempt < RCP_UPDATE_MAX_RETRY, ESP_FAIL, TAG,
++                                "Failed to flash image at 0x%" PRIx32, args.offset);
++            ESP_LOGW(TAG, "Retrying image at 0x%" PRIx32, args.offset);
++            ESP_RETURN_ON_FALSE(fseek(fp, subfile.offset, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot rewind image");
++        }
++        ESP_RETURN_ON_FALSE(fseek(fp, next, SEEK_SET) == 0, ESP_FAIL, TAG, "Cannot read next flash argument");
++    }
++    return ESP_OK;
++}
++
+ esp_err_t esp_rcp_update(void)
+ {
+     ESP_RETURN_ON_FALSE(s_handle.update_config.rcp_type != RCP_TYPE_INVALID, ESP_ERR_INVALID_STATE, TAG,
+                         "RCP update not initialized");
+ 
+-    loader_esp32_config_t loader_config = {
++    char fullpath[RCP_FILENAME_MAX_SIZE];
++    int update_seq = esp_rcp_get_update_seq();
++    sprintf(fullpath, "%s_%d/" ESP_RCP_IMAGE_FILENAME, s_handle.update_config.firmware_dir, update_seq);
++    FILE *fp = fopen(fullpath, "rb");
++    ESP_RETURN_ON_FALSE(fp != NULL, ESP_ERR_NOT_FOUND, TAG, "Cannot find rcp image");
++
++    esp32_port_t port = {
++        .port.ops = &esp32_uart_ops,
+         .baud_rate = s_handle.update_config.uart_baudrate,
+         .uart_port = s_handle.update_config.uart_port,
+         .uart_rx_pin = s_handle.update_config.uart_rx_pin,
+         .uart_tx_pin = s_handle.update_config.uart_tx_pin,
+-        .reset_trigger_pin = s_handle.update_config.reset_pin,
+-        .gpio0_trigger_pin = s_handle.update_config.boot_pin,
++        .reset_pin = s_handle.update_config.reset_pin,
++        .boot_pin = s_handle.update_config.boot_pin,
+     };
+-    ESP_RETURN_ON_ERROR(loader_port_esp32_init(&loader_config), TAG, "Failed to initialize UART port");
+-    ESP_RETURN_ON_ERROR(connect_to_target(s_handle.update_config.target_chip, s_handle.update_config.update_baudrate),
+-                        TAG, "Failed to connect to RCP");
+-
+-    char fullpath[RCP_FILENAME_MAX_SIZE];
+-    int update_seq = esp_rcp_get_update_seq();
+-    sprintf(fullpath, "%s_%d/" ESP_RCP_IMAGE_FILENAME, s_handle.update_config.firmware_dir, update_seq);
+-    FILE *fp = fopen(fullpath, "r");
+-    ESP_RETURN_ON_FALSE(fp != NULL, ESP_ERR_NOT_FOUND, TAG, "Cannot find rcp image");
+-    esp_rcp_subfile_info_t subfile;
+-    if (seek_to_subfile(fp, FILETAG_RCP_FLASH_ARGS, &subfile) != ESP_OK) {
+-        ESP_LOGE(TAG, "Failed to find flash args subfile");
++    esp_loader_t loader;
++    esp_err_t err = esp_loader_init_serial(&loader, &port.port);
++    if (err != ESP_LOADER_SUCCESS) {
++        ESP_LOGE(TAG, "Failed to initialize UART loader: %d", err);
+         fclose(fp);
+-        return ESP_FAIL;
+-    }
+-    int num_flash_binaries = subfile.size / sizeof(rcp_flash_arg_t);
+-
+-    for (int i = 0; i < num_flash_binaries; i++) {
+-        rcp_flash_arg_t flash_args;
+-        fread(&flash_args, 1, sizeof(flash_args), fp);
+-        int num_retry = 0;
+-        long current = ftell(fp);
+-        if (seek_to_subfile(fp, flash_args.tag, &subfile) != ESP_OK) {
+-            ESP_LOGE(TAG, "Failed to seek to subfile with tag %lu", flash_args.tag);
+-            abort();
++        return err;
++    }
++    err = connect_to_target(&loader, s_handle.update_config.target_chip, s_handle.update_config.update_baudrate);
++    if (err != ESP_LOADER_SUCCESS) {
++        ESP_LOGE(TAG, "Failed to connect to RCP or set its baud rate: %d", err);
++    } else {
++        err = flash_rcp_images(&loader, fp);
++        if (err == ESP_OK) {
++            esp_loader_reset_target(&loader);
+         }
+-        while (flash_binary(fp, subfile.size, flash_args.offset) != ESP_LOADER_SUCCESS) {
+-            ESP_LOGW(TAG, "Failed to flash %s, retrying...", fullpath);
+-            num_retry++;
+-            if (num_retry > RCP_UPDATE_MAX_RETRY) {
+-                ESP_LOGE(TAG, "Failed to update RCP, abort and reboot");
+-                abort();
+-            }
+-            seek_to_subfile(fp, flash_args.tag, &subfile);
+-        }
+-        fseek(fp, current, SEEK_SET);
+-    }
++    }
++    esp_loader_deinit(&loader);
+     fclose(fp);
+-    esp_loader_reset_target();
+-    loader_port_esp32_deinit();
+-
+ #if CONFIG_OPENTHREAD_RADIO_SPINEL_SPI
+-    ESP_RETURN_ON_ERROR(esp_rcp_boot_pin_mux(), TAG, "Failed to multiplex boot pin");
++    if (err == ESP_OK) {
++        err = esp_rcp_boot_pin_mux();
++    }
+ #endif
+-    return ESP_OK;
++    return err;
+ }
+ 
+ void esp_rcp_update_deinit(void)

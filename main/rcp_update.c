@@ -108,8 +108,7 @@ static void read_bundled_version(void)
 static void flash_bundled(const rcp_update_status_t *state)
 {
     const uint8_t attempt = state->attempts + 1;
-    /* Count the attempt first: esp_rcp_update() aborts after its own retries,
-     * and a crash mid-flash must still use up this attempt. */
+    /* Count the attempt first so a reset during a flash also uses up this attempt. */
     esp_err_t err = save_state(NULL, attempt, state->forced, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "could not record update attempt (%s); not flashing", esp_err_to_name(err));
