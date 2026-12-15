@@ -53,6 +53,7 @@ void power_log_note(const power_status_t *ps, esp_err_t result, unsigned screen_
         .charging = valid && ps->charging,
         .full = valid && ps->full,
         .estimated = valid && ps->percent_estimated,
+        .charge_held = valid && ps->charge_held,
     };
     portENTER_CRITICAL(&s_lock);
     row.seq = ++s_latest;
@@ -129,13 +130,15 @@ size_t power_log_json(const power_log_sample_t *s, char *out, size_t cap)
         "{\"seq\":%"PRIu32",\"uptime_ms\":%"PRId64",\"valid\":%s,"
         "\"percent\":%s,\"batt_mv\":%s,\"vbus_mv\":%s,\"vsys_mv\":%s,"
         "\"pmic_temp_c\":%s,\"present\":%s,\"usb\":%s,\"charging\":%s,"
-        "\"full\":%s,\"estimated\":%s,\"screen_percent\":%u,\"raw_st1\":%u,\"raw_st2\":%u}",
+        "\"full\":%s,\"estimated\":%s,\"charge_held\":%s,\"screen_percent\":%u,"
+        "\"raw_st1\":%u,\"raw_st2\":%u}",
         s->seq, s->uptime_ms, s->valid ? "true" : "false",
         number(s->percent, -1, pct), number(s->batt_mv, -1, batt),
         number(s->vbus_mv, -1, bus), number(s->vsys_mv, -1, sys),
         number(s->pmic_temp_c, INT16_MIN, temp), s->present ? "true" : "false",
         s->usb ? "true" : "false", s->charging ? "true" : "false",
         s->full ? "true" : "false", s->estimated ? "true" : "false",
+        s->charge_held ? "true" : "false",
         s->screen_percent, s->raw_st1, s->raw_st2);
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }

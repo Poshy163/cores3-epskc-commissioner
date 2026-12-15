@@ -21,7 +21,7 @@ def test_actual_power(cc: list[str]) -> None:
     start = source.index('static const char *charge_detail_str(')
     end = source.index('/* ---------------- ESP32-S3 die temperature', start)
     constants = '\n'.join(line for line in source.splitlines()
-                          if line.startswith('#define AXP2101_REG_'))
+                          if line.startswith('#define AXP2101_'))
     with tempfile.TemporaryDirectory(prefix='power-test-') as temp:
         temp_path = pathlib.Path(temp)
         (temp_path / 'esp_err.h').write_text('#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n#define ESP_ERR_INVALID_ARG 0x102\n')
@@ -32,12 +32,13 @@ def test_actual_power(cc: list[str]) -> None:
 #include <string.h>
 #include "power.h"
 ''' + constants + '''
-static int failed_reg = -1, soc = 100, adc = 4118, reads, st1 = 0x28, st2 = 4;
+static int failed_reg = -1, soc = 100, adc = 4118, reads, st1 = 0x28, st2 = 4, chg_ctrl = 0x0e;
 static esp_err_t ensure_init(void) { return ESP_OK; }
 static esp_err_t reg_read(uint8_t reg, uint8_t *out) {
     reads++;
     if (reg == failed_reg) return ESP_FAIL;
-    *out = reg == AXP2101_REG_STATUS1 ? st1 : reg == AXP2101_REG_STATUS2 ? st2 : soc;
+    *out = reg == AXP2101_REG_STATUS1 ? st1 : reg == AXP2101_REG_STATUS2 ? st2 :
+           reg == AXP2101_REG_CHG_CTRL ? chg_ctrl : soc;
     return ESP_OK;
 }
 static int read_adc(uint8_t reg, int bits) { (void)reg; (void)bits; return adc; }
@@ -74,6 +75,20 @@ int main(void) {
     adc = -1;
     assert(power_read(&out) == ESP_OK && out.percent == -1);
     assert(out.pmic_temp_c == INT_MIN);
+    // Cell charging switched off by the charge limit.
+    st1 = 0x28; st2 = 0x05; soc = 80; adc = 3990; chg_ctrl = 0x0c;
+    assert(power_read(&out) == ESP_OK && out.charge_held && !out.charging && !out.full);
+    assert(strcmp(out.charge_detail, "on hold") == 0 && out.percent == 80);
+    st1 = 8; // unplugged while held: the hold stays for the next replug
+    assert(power_read(&out) == ESP_OK && out.charge_held);
+    assert(strcmp(out.charge_detail, "discharging") == 0);
+    st1 = 0x20; // no battery is never reported as held
+    assert(power_read(&out) == ESP_OK && !out.charge_held);
+    st1 = 0x28; failed_reg = AXP2101_REG_CHG_CTRL; // label only: still a good sample
+    assert(power_read(&out) == ESP_OK && !out.charge_held && out.percent == 80);
+    failed_reg = -1; chg_ctrl = 0x0e;
+    assert(power_read(&out) == ESP_OK && !out.charge_held);
+    assert(strcmp(out.charge_detail, "not charging") == 0);
     return 0;
 }
 ''')
@@ -129,6 +144,10 @@ static void power_log_note(const power_status_t *p,esp_err_t r,unsigned s) {
 static void matter_note_power(const power_status_t *p,esp_err_t r) { assert(p && r==result); ++reports; }
 void power_note_sample(int pct,bool battery) { discharge=pct; on_battery=battery; }
 static void app_wifi_set_power_profile(bool usb) { ++profiles; external=usb; }
+static int applied;
+static void apply_charge_limit(power_status_t *p) { assert(p && mutex_held); ++applied; }
+static esp_err_t ensure_init(void) { assert(mutex_held); return ESP_OK; }
+static esp_err_t reg_read(uint8_t reg, uint8_t *v) { assert(mutex_held); *v=reg; return ESP_OK; }
 static TickType_t xTaskGetTickCount(void) { return 0; }
 static void xTaskDelayUntil(TickType_t *next,TickType_t interval) {
     assert(next && interval==10000);
@@ -148,15 +167,19 @@ static void tick(void) {
     if(!setjmp(stop_worker)) worker(NULL);
 }
 int main(void) {
-    power_status_t out; float temperature;
+    power_status_t out; float temperature; uint8_t reg;
     assert(power_cached(&out,NULL)==ESP_ERR_INVALID_STATE);
     assert(power_task_stack_free()==0);
+    assert(power_read_register(0x18,&reg)==ESP_ERR_INVALID_STATE);
     result=ESP_ERR_TIMEOUT;
     assert(power_sampling_start()==ESP_OK && worker && power_task_stack_free()==1234);
     assert(logs==1 && reports==1 && screen==0 && external && profiles==1);
+    assert(applied==0); // a failed read never drives the charger
+    assert(power_read_register(0x18,NULL)==ESP_ERR_INVALID_ARG);
+    assert(power_read_register(0x18,&reg)==ESP_OK && reg==0x18 && !mutex_held);
     assert(power_cached(&out,NULL)==ESP_ERR_TIMEOUT && discharge==-1);
     result=ESP_OK; input.present=true; input.percent=81; temp_ok=1; tick();
-    assert(logs==2 && reports==2 && screen==0 && !external && profiles==2);
+    assert(logs==2 && reports==2 && screen==0 && !external && profiles==2 && applied==1);
     assert(power_cached(&out,&temperature)==ESP_OK && out.percent==81 && temperature==35);
     assert(on_battery && discharge==81);
     power_set_screen_percent(20); input.vbus=true; temp_ok=0; tick();
@@ -174,6 +197,100 @@ int main(void) {
                         '-I', str(path), '-I', str(ROOT / 'main'), str(test), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
     print('PASS headless polling, cached UI data, power-source changes and read failures')
+
+
+def test_charge_limit_apply(cc: list[str]) -> None:
+    source = (ROOT / 'main/power.c').read_text()
+    start = source.index('/* ---------------- charge limit')
+    end = source.index('/* ---------------- display-independent telemetry', start)
+    constants = '\n'.join(line for line in source.splitlines()
+                          if line.startswith('#define AXP2101_'))
+    with tempfile.TemporaryDirectory(prefix='charge-limit-test-') as temp:
+        path = pathlib.Path(temp)
+        (path / 'esp_err.h').write_text('#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n')
+        test = path / 'test.c'
+        test.write_text('''#include <assert.h>
+#include <stdatomic.h>
+#include <string.h>
+#include "power.h"
+#include "charge_limit.h"
+''' + constants + '''
+static const char *TAG = "power";
+static int logs, writes, fail_read, fail_write;
+static uint8_t ctrl = 0x0e; // watchdog off, cell and button-cell charging on, bit 3 set
+#define ESP_LOGI(tag, ...) ((void)(tag), ++logs)
+#define ESP_LOGW(tag, ...) ((void)(tag), ++logs)
+static esp_err_t reg_read(uint8_t reg, uint8_t *v) {
+    assert(reg == AXP2101_REG_CHG_CTRL);
+    if (fail_read) return ESP_FAIL;
+    *v = ctrl; return ESP_OK;
+}
+static esp_err_t reg_write(uint8_t reg, uint8_t v) {
+    assert(reg == AXP2101_REG_CHG_CTRL); ++writes;
+    if (fail_write) return ESP_FAIL;
+    ctrl = v; return ESP_OK;
+}
+static const char *charge_detail_str(uint8_t st2) { return st2 == 5 ? "not charging" : "other"; }
+''' + source[start:end] + '''
+static power_status_t reading(int percent, bool held, bool usb) {
+    power_status_t ps = {0};
+    ps.present = true; ps.vbus = usb; ps.percent = percent; ps.batt_mv = 4000;
+    ps.charge_held = held; ps.charging = usb && !held; ps.raw_st2 = held ? 5 : 0x22;
+    ps.charge_detail = !usb ? "discharging" : held ? "on hold" : "constant current";
+    return ps;
+}
+int main(void) {
+    power_status_t ps;
+    // Off until main applies the saved setting; an enabled charger is left alone.
+    assert(power_charge_limit() == 0);
+    ps = reading(100, false, true); apply_charge_limit(&ps);
+    assert(writes == 0 && ctrl == 0x0e && !ps.charge_held && ps.charging);
+    // Reaching the limit clears only the cell charge-enable bit.
+    power_set_charge_limit(80); assert(power_charge_limit() == 80);
+    ps = reading(80, false, true); apply_charge_limit(&ps);
+    assert(writes == 1 && ctrl == 0x0c && ps.charge_held && !ps.charging && logs == 1);
+    assert(strcmp(ps.charge_detail, "on hold") == 0);
+    // Held already, inside the band, or charging inside the band: no I2C writes.
+    ps = reading(95, true, true); apply_charge_limit(&ps);
+    ps = reading(71, true, true); apply_charge_limit(&ps);
+    ps = reading(75, false, true); apply_charge_limit(&ps);
+    assert(writes == 1 && logs == 1 && ps.charging);
+    // At the resume point charging comes back with the other bits untouched.
+    ps = reading(70, true, true); apply_charge_limit(&ps);
+    assert(writes == 2 && ctrl == 0x0e && !ps.charge_held);
+    assert(strcmp(ps.charge_detail, "not charging") == 0);
+    // On battery the decision is made too, ready for the next replug.
+    ps = reading(85, false, false); apply_charge_limit(&ps);
+    assert(writes == 3 && ctrl == 0x0c && ps.charge_held);
+    assert(strcmp(ps.charge_detail, "discharging") == 0);
+    // A failed write leaves the register and the sample as they were.
+    power_set_charge_limit(0); fail_write = 1;
+    ps = reading(90, true, true); apply_charge_limit(&ps);
+    assert(writes == 4 && ctrl == 0x0c && ps.charge_held);
+    // A failed read writes nothing.
+    fail_write = 0; fail_read = 1;
+    ps = reading(90, true, true); apply_charge_limit(&ps);
+    assert(writes == 4 && ps.charge_held);
+    // Turning the limit off resumes charging.
+    fail_read = 0;
+    ps = reading(90, true, true); apply_charge_limit(&ps);
+    assert(writes == 5 && ctrl == 0x0e && !ps.charge_held);
+    // A register that already matches is not rewritten.
+    power_set_charge_limit(80); ctrl = 0x0c;
+    ps = reading(90, false, true); apply_charge_limit(&ps);
+    assert(writes == 5 && ps.charge_held);
+    // No battery: nothing to hold, even far above the limit.
+    ctrl = 0x0e; ps = reading(100, false, true); ps.present = false;
+    apply_charge_limit(&ps);
+    assert(writes == 5 && ctrl == 0x0e && !ps.charge_held);
+    return 0;
+}
+''')
+        exe = path / 'test.exe'
+        subprocess.run([*cc, '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(path), '-I', str(ROOT / 'main'), str(test), '-o', str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+    print('PASS actual charge-limit register writes, hysteresis and failed I2C')
 
 
 def test_discharge_history(cc: list[str]) -> None:
@@ -333,12 +450,16 @@ esp_err_t nvs_get_str(nvs_handle_t h,const char*k,char*v,size_t*n){{(void)h;(voi
 esp_err_t nvs_set_str(nvs_handle_t h,const char*k,const char*v){{(void)h;(void)k;(void)v;return ESP_OK;}}
 esp_err_t nvs_commit(nvs_handle_t h){{(void)h;commits++;return ESP_OK;}} void nvs_close(nvs_handle_t h){{(void)h;}}
 esp_err_t nvs_erase_all(nvs_handle_t h){{(void)h;return ESP_OK;}}
-int main(void){{key="restapi";value=2;s_cfg.rest_api=1;settings_load();if(!s_cfg.rest_api)return 1;value=0;settings_load();if(s_cfg.rest_api)return 2;fail_set=1;settings_save();return commits?3:0;}}
+int main(void){{key="restapi";value=2;s_cfg.rest_api=1;settings_load();if(!s_cfg.rest_api)return 1;value=0;settings_load();if(s_cfg.rest_api)return 2;
+if(s_cfg.charge_limit!=80)return 4;key="chglimit";value=70;settings_load();if(s_cfg.charge_limit!=80)return 5;
+value=60;settings_load();if(s_cfg.charge_limit!=60)return 6;value=0;settings_load();if(s_cfg.charge_limit!=0)return 7;
+if(settings_charge_limit_index(90)!=1||settings_charge_limit_index(100)!=-1||settings_charge_limit_index(0)!=0)return 8;
+fail_set=1;settings_save();return commits?3:0;}}
 ''')
         exe = temp_path / "test.exe"
         subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(temp_path), "-I", str(ROOT / "main"), str(test), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-    print("PASS actual settings invalid boolean and failed-save behavior")
+    print("PASS actual settings invalid boolean, charge-limit choices and failed-save behavior")
 
 
 def main() -> None:
@@ -352,6 +473,7 @@ def main() -> None:
     test_actual_settings(command)
     test_actual_power(command)
     test_headless_sampling(command)
+    test_charge_limit_apply(command)
     test_discharge_history(command)
     test_power_io(command)
 

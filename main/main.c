@@ -29,6 +29,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
+#include "charge_limit.h"
 #include "discover.h"
 #include "log_ring.h"
 #include "matter.h"
@@ -1742,6 +1743,11 @@ static int cmd_settings(int argc, char **argv)
     printf("rest epskc   : %s\n", c->rest_epskc ? "on" : "off");
     printf("rest logs    : %s\n", c->rest_logs ? "on" : "off");
     printf("matter ble   : %s\n", c->ble_commissioning ? "on" : "off");
+    if (c->charge_limit) {
+        printf("charge limit : %u%%\n", c->charge_limit);
+    } else {
+        printf("charge limit : off\n");
+    }
     return 0;
 }
 
@@ -1869,9 +1875,122 @@ static int cmd_newnet(int argc, char **argv)
     return 0;
 }
 
+/* Decodes the AXP2101 charger registers the way XPowersLib encodes them. */
+static void describe_pmic_register(uint8_t reg, uint8_t v, char *out, size_t cap)
+{
+    static const int input_ma[] = { 100, 500, 900, 1000, 1500, 2000 };
+    static const int cv_mv[] = { 0, 4000, 4100, 4200, 4350, 4400 };
+    static const char *const phase[] = {
+        "trickle", "pre-charge", "constant current", "constant voltage", "done", "not charging",
+    };
+    const unsigned icc = v & 0x1f;
+    switch (reg) {
+    case 0x00:
+        snprintf(out, cap, "usb %s, battery %s", (v & (1 << 5)) ? "good" : "absent",
+                 (v & (1 << 3)) ? "present" : "absent");
+        break;
+    case 0x01:
+        snprintf(out, cap, "%s, %s",
+                 ((v >> 5) & 3) == 1 ? "charging" : ((v >> 5) & 3) == 2 ? "discharging" : "standby",
+                 (v & 7) < 6 ? phase[v & 7] : "unknown");
+        break;
+    case 0x14:
+        snprintf(out, cap, "%d mV", 4100 + 100 * ((v >> 4) & 7));
+        break;
+    case 0x15:
+        snprintf(out, cap, "%d mV", 3880 + 80 * (v & 0x0f));
+        break;
+    case 0x16:
+        if ((v & 7) < 6) {
+            snprintf(out, cap, "%d mA", input_ma[v & 7]);
+        } else {
+            snprintf(out, cap, "reserved");
+        }
+        break;
+    case 0x18:
+        snprintf(out, cap, "cell charging %s, button cell %s, watchdog %s",
+                 (v & 2) ? "on" : "OFF", (v & 4) ? "on" : "off", (v & 1) ? "on" : "off");
+        break;
+    case 0x61:
+        snprintf(out, cap, "%d mA", 25 * (v & 0x0f));
+        break;
+    case 0x62:
+        if (icc <= 16) {
+            snprintf(out, cap, "%u mA", icc <= 8 ? 25 * icc : 200 + 100 * (icc - 8));
+        } else {
+            snprintf(out, cap, "reserved");
+        }
+        break;
+    case 0x63:
+        snprintf(out, cap, "%d mA, %s", 25 * (v & 0x0f), (v & 0x10) ? "on" : "off");
+        break;
+    case 0x64:
+        if ((v & 7) >= 1 && (v & 7) <= 5) {
+            snprintf(out, cap, "%d mV", cv_mv[v & 7]);
+        } else {
+            snprintf(out, cap, "reserved");
+        }
+        break;
+    default:
+        snprintf(out, cap, "-");
+        break;
+    }
+}
+
+static void print_charge_limit(const power_status_t *ps)
+{
+    int limit = power_charge_limit();
+    if (limit <= 0) {
+        printf("limit   : off, charges to full\n");
+        return;
+    }
+    printf("limit   : %d%%, charges again at %d%% or below%s\n", limit,
+           limit - CHARGE_LIMIT_BAND, ps && ps->charge_held ? "; holding now" : "");
+}
+
 static int cmd_batt(int argc, char **argv)
 {
-    (void) argc; (void) argv;
+    if (argc == 2 && strcmp(argv[1], "regs") == 0) {
+        static const struct { uint8_t reg; const char *name; } regs[] = {
+            { 0x00, "status 1" },     { 0x01, "status 2" },       { 0x14, "min system" },
+            { 0x15, "input voltage" }, { 0x16, "input current" }, { 0x18, "charger ctrl" },
+            { 0x61, "precharge" },    { 0x62, "charge current" }, { 0x63, "termination" },
+            { 0x64, "charge voltage" },
+        };
+        for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+            uint8_t v;
+            char text[64];
+            if (power_read_register(regs[i].reg, &v) != ESP_OK) {
+                printf("0x%02x %-15s read failed\n", regs[i].reg, regs[i].name);
+                continue;
+            }
+            describe_pmic_register(regs[i].reg, v, text, sizeof(text));
+            printf("0x%02x %-15s 0x%02x  %s\n", regs[i].reg, regs[i].name, v, text);
+        }
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "limit") == 0) {
+        char *end = NULL;
+        unsigned long percent = strcmp(argv[2], "off") == 0 ? 0 : strtoul(argv[2], &end, 10);
+        if (end && (end == argv[2] || (*end != '\0' && strcmp(end, "%") != 0))) {
+            percent = 1;   /* not a number: rejected below */
+        }
+        if (percent > 100 || settings_charge_limit_index((unsigned) percent) < 0) {
+            printf("usage: batt limit off|90|80|60\n");
+            return 1;
+        }
+        /* Same setting as Settings > Power > Charge limit. */
+        settings_get()->charge_limit = (uint8_t) percent;
+        settings_save();
+        power_set_charge_limit((int) percent);
+        print_charge_limit(NULL);
+        printf("applies within 10 s\n");
+        return 0;
+    }
+    if (argc != 1) {
+        printf("usage: batt [limit off|90|80|60|regs]\n");
+        return 1;
+    }
     power_status_t ps;
     if (power_read(&ps) != ESP_OK) {
         printf("PMIC unreachable\n");
@@ -1890,6 +2009,7 @@ static int cmd_batt(int argc, char **argv)
         printf("state   : %s  vbus: %s\n",
                ps.charge_detail,
                ps.vbus ? "present" : "absent");
+        print_charge_limit(&ps);
     }
     printf("raw     : st1=0x%02x st2=0x%02x\n", ps.raw_st1, ps.raw_st2);
     return 0;
@@ -1904,7 +2024,7 @@ static void register_commands(void)
         { .command = "power", .help = "voltages, temperatures, discharge rate", .func = cmd_power },
         { .command = "settings", .help = "show persisted settings", .func = cmd_settings },
         { .command = "share", .help = "share [stop|state] - ePSKc code so a commissioner can pull our credentials", .func = cmd_share },
-        { .command = "batt", .help = "battery %, voltage and charge state", .func = cmd_batt },
+        { .command = "batt", .help = "batt [limit off|90|80|60|regs] - battery, charge limit, charger registers", .func = cmd_batt },
         { .command = "name", .help = "name <name> - set the Matter/MeshCoP border-router name", .func = cmd_name },
         { .command = "camtest", .help = "test capture over up to 40 frames and report QR decoding", .func = cmd_camtest },
         { .command = "thread", .help = "thread [scan] - activity and best-effort mesh topology", .func = cmd_thread },
@@ -2028,6 +2148,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_FLASH)); /* reuse saved creds */
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    /* Before the first sample, which applies it: the PMIC keeps whatever the
+     * previous boot left in its charger register. */
+    power_set_charge_limit(settings_get()->charge_limit);
     if (power_sampling_start() != ESP_OK) {
         ESP_LOGE(TAG, "periodic power telemetry unavailable");
     }

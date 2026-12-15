@@ -9,6 +9,7 @@ static const char *TAG = "settings";
 #define NS "cfg"
 
 const uint32_t settings_sleep_ms[4] = { 30000, 60000, 300000, 0 };
+const uint8_t settings_charge_limits[SETTINGS_CHARGE_LIMIT_COUNT] = { 0, 90, 80, 60 };
 
 static settings_t s_cfg = {
     .brightness = 100,
@@ -23,7 +24,20 @@ static settings_t s_cfg = {
     /* Off: a device on Wi-Fi pairs over the network, and starting Bluetooth
      * costs about 22 KB of internal RAM at every boot. */
     .ble_commissioning = false,
+    /* The device spends its life on USB power: hold the cell at 70-80 %
+     * instead of full and warm, and skip the top-up after every unplug. */
+    .charge_limit = 80,
 };
+
+int settings_charge_limit_index(unsigned percent)
+{
+    for (int i = 0; i < SETTINGS_CHARGE_LIMIT_COUNT; i++) {
+        if (settings_charge_limits[i] == percent) {
+            return i;
+        }
+    }
+    return -1;
+}
 
 /* Ignore invalid persisted booleans and retain the existing setting. */
 static void settings_load_bool(nvs_handle_t h, const char *key, bool *out)
@@ -122,6 +136,9 @@ void settings_load(void)
     settings_load_bool(h, "restepskc", &s_cfg.rest_epskc);
     settings_load_bool(h, "restlogs", &s_cfg.rest_logs);
     settings_load_bool(h, "blepair", &s_cfg.ble_commissioning);
+    if (nvs_get_u8(h, "chglimit", &v) == ESP_OK && settings_charge_limit_index(v) >= 0) {
+        s_cfg.charge_limit = v;
+    }
     nvs_close(h);
 }
 
@@ -142,6 +159,7 @@ void settings_save(void)
     if (err == ESP_OK) { err = nvs_set_u8(h, "restepskc", s_cfg.rest_epskc ? 1 : 0); }
     if (err == ESP_OK) { err = nvs_set_u8(h, "restlogs", s_cfg.rest_logs ? 1 : 0); }
     if (err == ESP_OK) { err = nvs_set_u8(h, "blepair", s_cfg.ble_commissioning ? 1 : 0); }
+    if (err == ESP_OK) { err = nvs_set_u8(h, "chglimit", s_cfg.charge_limit); }
     if (err == ESP_OK) { err = nvs_commit(h); }
     nvs_close(h);
     if (err != ESP_OK) {

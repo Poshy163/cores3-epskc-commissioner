@@ -257,7 +257,8 @@ or stale (60 seconds without a fresh sample) percentages become unknown.
 Cell voltage has independent validity and is sent at most once a minute;
 validity transitions are immediate. Percentage and charge-state changes are
 published from the existing 10-second samples, including with the screen off.
-The charger state distinguishes charging, full charge and not charging.
+The charger state distinguishes charging, full charge and not charging; a
+battery held by the charge limit reports not charging.
 The required non-nullable charge-level flag uses warning below 15% and critical
 at 5% or below, retaining its last known value when the gauge is unknown.
 Live attributes are not persisted to flash.
@@ -283,6 +284,27 @@ diagnostic entities, disabled by default.
 Wi-Fi, screen brightness and sleep timeout, a live power page, Thread options (router preference, fixed channel for new networks, share-code lifetime, REST toggles), Matter pairing (see [Matter and Home Assistant topology](#matter-and-home-assistant-topology)), device name, an About page with firmware hash and uptime, plus Reboot and Factory reset.
 
 The power page reports battery percentage, voltages, PMIC and ESP32 temperatures, charge state, and a discharge rate estimated from the gauge. There is no live wattage: the AXP2101 has no current-sense channel.
+
+The power page also sets a **charge limit**: Off, 90%, 80% or 60%, with 80% as
+the default. Left alone, the AXP2101 keeps the cell at 100% and starts a new
+charge every time USB power returns, so every short unplug ends in a top-up and
+the cell spends its life full and warm, which ages a lithium cell fastest. With
+a limit set, the firmware switches cell charging off at the limit and on again
+only 10 points below it. Short unplugs and gauge wobble no longer start a
+charge, and the cell rests between 70% and 80%. USB keeps powering the device
+while charging is off; the battery takes over only when USB goes away. Nothing
+drains a battery that is above the limit: it comes down as the device runs on
+battery. If the gauge cannot be read, the firmware never pauses charging on a
+guess, and a cell below about 3.8 V is charged anyway. Home Assistant shows
+**Not charging** while the limit holds. `batt` shows the limit and whether
+charging is on hold, `batt limit off|90|80|60` changes it, `batt regs` dumps
+the charger registers, and `/power/history` rows carry `charge_held`.
+
+The hold is a bit in the PMIC's charger control register (0x18), which keeps
+its value through restarts for as long as USB or the battery powers the PMIC.
+Set the limit to Off before flashing other firmware. Otherwise the battery will
+not charge until the PMIC loses all power, with USB unplugged and the Base DIN
+battery switched off.
 
 On USB power the CPUs run at 240 MHz all the time; on battery they run at
 80 MHz unless a driver asks for more. The peripheral bus stays at 80 MHz either
@@ -350,7 +372,7 @@ Wi-Fi power management follows the power source. On USB the radio never dozes, w
 | `logs [cur\|prev [lines]]` | where `/logs` stands, or the last lines of this or the previous boot, over USB |
 | `power` | voltages, temperatures, discharge rate |
 | `settings` | show persisted settings |
-| `batt` | battery %, voltage, charge state |
+| `batt [limit off\|90\|80\|60\|regs]` | battery %, voltage, charge state and charge limit; set the limit; dump the charger registers |
 | `name <name>` | set the shared Matter/MeshCoP border-router name; republished immediately |
 | `matter [status\|code\|open [seconds]\|close\|ble on\|off]` | inspect, open or close Matter commissioning; switch Bluetooth pairing |
 | `camtest` | capture up to 40 frames, report QR decoding separately; fails on capture errors |

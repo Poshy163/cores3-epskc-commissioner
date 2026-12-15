@@ -25,11 +25,20 @@ typedef struct {
     bool    rest_epskc;          /* also serve the ba-epskc endpoints (PR #267) */
     bool    rest_logs;           /* also serve /logs, this and the previous boot */
     bool    ble_commissioning;   /* Matter pairing over Bluetooth; read at start-up */
+    uint8_t charge_limit;        /* battery care: stop charging at this percent,
+                                  * 0 charges to full (charge_limit.h) */
 } settings_t;
 
 /* Sleep-timeout choices, in ms; 0 means never. Matches the on-screen roller. */
 extern const uint32_t settings_sleep_ms[4];
 #define SETTINGS_SLEEP_OPTIONS "30 s\n1 min\n5 min\nNever"
+
+/* Charge-limit choices in percent; 0 is off. Matches the on-screen roller. */
+#define SETTINGS_CHARGE_LIMIT_COUNT 4
+extern const uint8_t settings_charge_limits[SETTINGS_CHARGE_LIMIT_COUNT];
+#define SETTINGS_CHARGE_LIMIT_OPTIONS "Off\n90%\n80%\n60%"
+/* Index of `percent` in settings_charge_limits, or -1 if it is not a choice. */
+int settings_charge_limit_index(unsigned percent);
 #define SETTINGS_DEFAULT_DEVICE_NAME "cores3-thread-br"
 #define SETTINGS_DEVICE_NAME_MAX_LEN 32
 #define SETTINGS_DEVICE_NAME_BUFFER_SIZE (SETTINGS_DEVICE_NAME_MAX_LEN + 1)

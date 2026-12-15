@@ -9,6 +9,9 @@
  * Register map (matches XPowersLib / M5Unified usage on this exact board):
  *   0x00  status1: bit3 battery present, bit5 VBUS good
  *   0x01  status2: bits[6:5] 01 = charging; bits[2:0] charger detail
+ *   0x18  charger control: bit1 cell charge enable (the charge limit's
+ *         only write besides the ADC enable below; persists in the PMIC
+ *         across ESP32 restarts while USB or the battery powers it)
  *   0x30  ADC enable: bit0 VBAT, bit2 VBUS, bit3 VSYS, bit4 die temp
  *   0x34/0x35  VBAT  H5L8, 1 mV
  *   0x38/0x39  VBUS  H6L8, 1 mV
@@ -23,6 +26,7 @@
 #include <stdatomic.h>
 
 #include "bsp/esp-bsp.h"
+#include "charge_limit.h"
 #include "driver/i2c_master.h"
 #include "driver/temperature_sensor.h"
 #include "esp_attr.h"
@@ -40,6 +44,7 @@ static const char *TAG = "power";
 #define AXP2101_ADDR         0x34
 #define AXP2101_REG_STATUS1  0x00
 #define AXP2101_REG_STATUS2  0x01
+#define AXP2101_REG_CHG_CTRL 0x18
 #define AXP2101_REG_ADC_EN   0x30
 #define AXP2101_REG_VBAT_H   0x34
 #define AXP2101_REG_VBUS_H   0x38
@@ -51,6 +56,8 @@ static const char *TAG = "power";
 #define ADC_EN_VBUS (1 << 2)
 #define ADC_EN_VSYS (1 << 3)
 #define ADC_EN_TDIE (1 << 4)
+
+#define AXP2101_CHG_CELL_EN (1 << 1)
 
 #define I2C_TIMEOUT_MS 200
 
@@ -174,6 +181,7 @@ static esp_err_t read_pmic(power_status_t *out)
     out->charging = false;
     out->full = false;
     out->vbus = false;
+    out->charge_held = false;
     out->charge_detail = "unknown";
     out->raw_st1 = 0;
     out->raw_st2 = 0;
@@ -195,12 +203,22 @@ static esp_err_t read_pmic(power_status_t *out)
         return err;
     }
 
+    /* Charger control only labels the state; an unreadable one is "not held"
+     * rather than a failed sample, and the charge limit re-reads it before
+     * any write. */
+    uint8_t chg_ctrl = 0;
+    bool held = reg_read(AXP2101_REG_CHG_CTRL, &chg_ctrl) == ESP_OK &&
+                !(chg_ctrl & AXP2101_CHG_CELL_EN);
+
     out->present = st1 & (1 << 3);
     out->vbus = st1 & (1 << 5);
     out->charging = out->present && out->vbus && ((st2 >> 5) & 0x03) == 0x01;
     out->full = out->present && out->vbus && !out->charging && (st2 & 0x07) == 0x04;
+    out->charge_held = out->present && held;
     out->charge_detail = !out->present ? "not connected" :
-                         !out->vbus ? "discharging" : charge_detail_str(st2);
+                         !out->vbus ? "discharging" :
+                         out->charge_held && !out->charging ? "on hold" :
+                         charge_detail_str(st2);
     out->raw_st1 = st1;
     out->raw_st2 = st2;
 
@@ -278,6 +296,61 @@ bool power_esp_temp(float *celsius)
     return ok;
 }
 
+/* ---------------- charge limit (battery care) ---------------- */
+
+static atomic_int s_charge_limit;   /* percent; 0 charges to full */
+
+void power_set_charge_limit(int percent)
+{
+    atomic_store(&s_charge_limit, percent);
+}
+
+int power_charge_limit(void)
+{
+    return atomic_load(&s_charge_limit);
+}
+
+/*
+ * Run by the sampling task, with the PMIC mutex held, on the reading it has
+ * just taken. Writes only when the charger has to change, and only the cell
+ * charge-enable bit: the rest of the register goes back as it was read.
+ */
+static void apply_charge_limit(power_status_t *ps)
+{
+    const int limit = atomic_load(&s_charge_limit);
+    const charge_limit_action_t action =
+        charge_limit_decide(limit, ps->present, ps->percent, ps->percent_estimated,
+                            ps->batt_mv, ps->full);
+    const bool hold = action == CHARGE_LIMIT_HOLD;
+    if (action == CHARGE_LIMIT_KEEP || hold == ps->charge_held) {
+        return;
+    }
+    uint8_t ctrl;
+    if (reg_read(AXP2101_REG_CHG_CTRL, &ctrl) != ESP_OK) {
+        return;
+    }
+    const uint8_t next = hold ? (uint8_t) (ctrl & ~AXP2101_CHG_CELL_EN)
+                              : (uint8_t) (ctrl | AXP2101_CHG_CELL_EN);
+    if (next != ctrl && reg_write(AXP2101_REG_CHG_CTRL, next) != ESP_OK) {
+        ESP_LOGW(TAG, "could not switch charging %s", hold ? "off" : "on");
+        return;
+    }
+    /* Only a present battery gets here: without one there is nothing to hold
+     * (charge_limit_decide) and nothing is held (read_pmic). */
+    if (limit > CHARGE_LIMIT_BAND && limit < 100) {
+        ESP_LOGI(TAG, "charging %s at %d%% (limit %d%%, %d mV)", hold ? "held" : "on",
+                 ps->percent, limit, ps->batt_mv);
+    } else {
+        ESP_LOGI(TAG, "charging on: no charge limit");
+    }
+    /* Keep this sample truthful; the next one reads the charger's new state. */
+    ps->charge_held = hold;
+    if (ps->vbus) {
+        ps->charging = false;
+        ps->charge_detail = hold ? "on hold" : charge_detail_str(ps->raw_st2);
+    }
+}
+
 /* ---------------- display-independent telemetry ---------------- */
 
 static StaticSemaphore_t s_pmic_mutex_storage;
@@ -300,6 +373,23 @@ esp_err_t power_read(power_status_t *out)
     }
     xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
     esp_err_t result = read_pmic(out);
+    xSemaphoreGive(s_pmic_mutex);
+    return result;
+}
+
+esp_err_t power_read_register(uint8_t reg, uint8_t *value)
+{
+    if (!value) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_pmic_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
+    esp_err_t result = ensure_init();
+    if (result == ESP_OK) {
+        result = reg_read(reg, value);
+    }
     xSemaphoreGive(s_pmic_mutex);
     return result;
 }
@@ -333,6 +423,11 @@ static void sample_power(bool first)
 {
     power_status_t ps = {0};
     esp_err_t result = power_read(&ps);
+    if (result == ESP_OK) {
+        xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
+        apply_charge_limit(&ps);
+        xSemaphoreGive(s_pmic_mutex);
+    }
     float die_temp;
     if (!power_esp_temp(&die_temp)) {
         die_temp = NAN;

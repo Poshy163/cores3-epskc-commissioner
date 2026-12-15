@@ -12,7 +12,7 @@ typedef struct {
     int64_t uptime_ms;
     int16_t percent, batt_mv, vbus_mv, vsys_mv, pmic_temp_c;
     uint8_t screen_percent, raw_st1, raw_st2;
-    bool valid, present, usb, charging, full, estimated;
+    bool valid, present, usb, charging, full, estimated, charge_held;
 } power_log_sample_t;
 
 typedef struct {

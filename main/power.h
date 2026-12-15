@@ -34,6 +34,8 @@ typedef struct {
     bool charging;
     bool full;       /* charger reports charge-done */
     bool vbus;       /* 5V input (USB) present */
+    bool charge_held;/* cell charging switched off: the charge limit is
+                      * holding the battery (charge_limit.h) */
     const char *charge_detail;  /* "pre-charge", "constant current", ... */
     uint8_t raw_st1; /* reg 0x00, for diagnosing detection issues */
     uint8_t raw_st2; /* reg 0x01 */
@@ -51,6 +53,17 @@ size_t power_task_stack_free(void);
 
 /* Synchronous USB diagnostics, available after power_sampling_start(). */
 esp_err_t power_read(power_status_t *out);
+/* One raw AXP2101 register, for the console's charger dump. */
+esp_err_t power_read_register(uint8_t reg, uint8_t *value);
+
+/*
+ * Battery care (charge_limit.h). 0 charges to full, as the PMIC does on its
+ * own; otherwise charging stops at `percent` and resumes CHARGE_LIMIT_BAND
+ * points lower. Set before power_sampling_start(); a change applies at the
+ * next sample, within ten seconds.
+ */
+void power_set_charge_limit(int percent);
+int power_charge_limit(void);
 
 /* ESP32-S3 internal temperature sensor. False if it could not be installed. */
 bool power_esp_temp(float *celsius);

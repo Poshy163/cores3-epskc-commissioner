@@ -616,19 +616,20 @@ def panels() -> dict[str, list[Box]]:
         ("Stay on when plugged in", 40, "switch"),
     ])
 
-    power_content = content_box("power:content")
-    p["power"] = [power_content]
-    p["power"].append(label_at(
+    # mk_content(..., true): the charge-limit row, then the readout below it.
+    p["power"] = flex_settings("power", [("Charge limit", 62, "roller")])
+    power_content = p["power"][0]
+    p["power"].insert(-1, label_at(
         "power details",
         "Battery  100%   4.16 V   constant current\n"
+        "Limit    stops at 90%, resumes at 80%\n"
         "USB      present   4.68 V\nSystem   4.37 V\n"
         "Temp     PMIC 40 C   ESP32 37 C\n\n"
         "Discharge  waiting for steady\ngauge data (10+ min, 2% drop)\n\n"
         "The AXP2101 has no current sensor,\nso there is no live mW figure.",
-        14, power_content.x + 4, power_content.y + 4, W - 28,
+        14, power_content.x + 4, power_content.y + 4 + 62 + 6, W - 28,
         parent=power_content.name, clip=power_content.name,
     ))
-    p["power"].append(button("Back", "BOTTOM_MID", 0, -6, 110, 40))
 
     p["thread"] = flex_settings("thread", [
         ("Prefer router role", 40, "switch"),

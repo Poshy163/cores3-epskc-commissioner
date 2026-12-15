@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "bsp/esp-bsp.h"
+#include "charge_limit.h"
 #include "discover.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -138,7 +139,7 @@ static volatile bool s_share_stop_pending;
 /* Settings screens. */
 static lv_obj_t *panel_settings, *panel_screen, *panel_power, *panel_tset, *panel_name, *panel_about,
                 *panel_camera, *panel_matter;
-static lv_obj_t *lbl_power_info, *lbl_about_info, *name_ta;
+static lv_obj_t *lbl_power_info, *lbl_about_info, *name_ta, *roller_charge_limit;
 /* Matter pairing page. The QR card exists only while a code is shown. */
 static lv_obj_t *lbl_matter_info, *btn_matter_pair, *matter_qr_card, *matter_qr, *sw_matter_ble;
 static char s_matter_manual[MATTER_MANUAL_CODE_BUFFER_SIZE];
@@ -1859,6 +1860,17 @@ static void on_keep_awake(lv_event_t *e)
     settings_save();
 }
 
+static void on_charge_limit(lv_event_t *e)
+{
+    unsigned idx = lv_roller_get_selected(lv_event_get_target(e));
+    if (idx >= SETTINGS_CHARGE_LIMIT_COUNT) {
+        return;
+    }
+    settings_get()->charge_limit = settings_charge_limits[idx];
+    settings_save();
+    power_set_charge_limit(settings_charge_limits[idx]);
+}
+
 /* -- power -- */
 
 /*
@@ -1887,7 +1899,9 @@ static void appendf(char *buf, size_t cap, size_t *used, const char *fmt, ...)
 static void refresh_power_info(void)
 {
     power_status_t ps;
-    char buf[320];
+    /* Static: the LVGL task is the only caller and its stack is tight;
+     * lv_label_set_text copies the text. */
+    static char buf[448];
     size_t n = 0;
     float die_temp;
     if (power_cached(&ps, &die_temp) != ESP_OK) {
@@ -1906,6 +1920,11 @@ static void refresh_power_info(void)
                     (ps.batt_mv % 1000) / 10);
         }
         appendf(buf, sizeof(buf), &n, "   %s\n", ps.charge_detail);
+        const int limit = power_charge_limit();
+        if (limit > 0) {
+            appendf(buf, sizeof(buf), &n, "Limit    stops at %d%%, resumes at %d%%\n",
+                    limit, limit - CHARGE_LIMIT_BAND);
+        }
     } else {
         appendf(buf, sizeof(buf), &n, "Battery  not connected (switch on Base DIN)\n");
     }
@@ -1945,6 +1964,11 @@ static void refresh_power_info(void)
 static void on_power_open(lv_event_t *e)
 {
     (void) e;
+    /* `batt limit` on the console can change the setting behind the roller. */
+    int idx = settings_charge_limit_index(settings_get()->charge_limit);
+    if (roller_charge_limit && idx >= 0) {
+        lv_roller_set_selected(roller_charge_limit, (uint32_t) idx, LV_ANIM_OFF);
+    }
     refresh_power_info();
     show_panel(panel_power);
 }
@@ -2557,13 +2581,16 @@ static void build_power(void)
     panel_power = mk_panel();
     /* Scrollable region that ends above the Back button: the text is taller
      * than the panel, and a plain label just ran underneath the button. */
-    lv_obj_t *box = mk_content(panel_power, false);
+    lv_obj_t *box = mk_content(panel_power, true);
+    lv_obj_t *row = mk_row(box, "Charge limit", 62);
+    roller_charge_limit = mk_roller(row, SETTINGS_CHARGE_LIMIT_OPTIONS, on_charge_limit);
+    int idx = settings_charge_limit_index(settings_get()->charge_limit);
+    lv_roller_set_selected(roller_charge_limit, idx >= 0 ? (uint32_t) idx : 0, LV_ANIM_OFF);
     lbl_power_info = lv_label_create(box);
     lv_obj_set_style_text_font(lbl_power_info, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_set_style_text_color(lbl_power_info, lv_color_hex(COL_TEXT), LV_PART_MAIN);
     lv_obj_set_width(lbl_power_info, BSP_LCD_H_RES - 28);
     lv_label_set_long_mode(lbl_power_info, LV_LABEL_LONG_WRAP);
-    lv_obj_align(lbl_power_info, LV_ALIGN_TOP_LEFT, 0, 0);
 
     lv_obj_t *bk = mk_button(panel_power, "Back", on_settings_open, COL_DIM, 110, 40);
     lv_obj_align(bk, LV_ALIGN_BOTTOM_MID, 0, -6);

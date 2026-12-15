@@ -73,7 +73,7 @@ int main(void) {
     assert(!power_log_get(3, &row) && !power_log_get(0, &row));
     assert(power_log_get(4, &row) && row.uptime_ms == 40000);
     assert(!row.usb && row.percent == 73 && row.screen_percent == 20);
-    ps.vbus=true; ps.charging=true;
+    ps.vbus=true; ps.charging=true; ps.charge_held=true;
     power_log_note(&ps, ESP_OK, 95);
     assert(power_log_get(4+POWER_LOG_CAPACITY, &row));
     char json[512]; assert(power_log_json(&row,json,sizeof(json))); puts(json);
@@ -102,6 +102,7 @@ int main(void) {
                         '-o', str(exe)], check=True)
         valid, invalid = map(json.loads, subprocess.check_output([str(exe)], text=True).splitlines())
         assert valid['usb'] and valid['charging'] and valid['percent'] == 73
+        assert valid['charge_held'] is True and invalid['charge_held'] is False
         assert invalid['percent'] is None and invalid['batt_mv'] is None and invalid['pmic_temp_c'] is None
         assert invalid['valid'] is False
     print('PASS actual history ring retention/wraparound, ADC errors, JSON and cursor bounds')
