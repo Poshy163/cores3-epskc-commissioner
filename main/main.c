@@ -18,6 +18,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -847,7 +848,8 @@ static int cmd_status(int argc, char **argv)
     portEXIT_CRITICAL(&s_wifi_status_lock);
     wifi_ap_record_t ap;
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-        printf("wifi   : \"%s\" rssi %d", (char *) ap.ssid, ap.rssi);
+        printf("wifi   : \"%s\" rssi %d, ch %u, ap " MACSTR, (char *) ap.ssid, ap.rssi,
+               (unsigned) ap.primary, MAC2STR(ap.bssid));
         if (last_conn_us != 0) {
             printf(", associated %llds",
                    (long long) ((esp_timer_get_time() - last_conn_us) / 1000000));
