@@ -450,11 +450,24 @@ esp_err_t nvs_get_str(nvs_handle_t h,const char*k,char*v,size_t*n){{(void)h;(voi
 esp_err_t nvs_set_str(nvs_handle_t h,const char*k,const char*v){{(void)h;(void)k;(void)v;return ESP_OK;}}
 esp_err_t nvs_commit(nvs_handle_t h){{(void)h;commits++;return ESP_OK;}} void nvs_close(nvs_handle_t h){{(void)h;}}
 esp_err_t nvs_erase_all(nvs_handle_t h){{(void)h;return ESP_OK;}}
-int main(void){{key="restapi";value=2;s_cfg.rest_api=1;settings_load();if(!s_cfg.rest_api)return 1;value=0;settings_load();if(s_cfg.rest_api)return 2;
-if(s_cfg.charge_limit!=80)return 4;key="chglimit";value=70;settings_load();if(s_cfg.charge_limit!=80)return 5;
-value=60;settings_load();if(s_cfg.charge_limit!=60)return 6;value=0;settings_load();if(s_cfg.charge_limit!=0)return 7;
-if(settings_charge_limit_index(90)!=1||settings_charge_limit_index(100)!=-1||settings_charge_limit_index(0)!=0)return 8;
-fail_set=1;settings_save();return commits?3:0;}}
+int main(void) {{
+    key = "restapi"; value = 2; s_cfg.rest_api = 1; settings_load();
+    if (!s_cfg.rest_api) {{ return 1; }}
+    value = 0; settings_load();
+    if (s_cfg.rest_api) {{ return 2; }}
+    /* chglimit: only the offered choices load; 70 keeps the default. */
+    if (s_cfg.charge_limit != 80) {{ return 4; }}
+    key = "chglimit"; value = 70; settings_load();
+    if (s_cfg.charge_limit != 80) {{ return 5; }}
+    value = 60; settings_load();
+    if (s_cfg.charge_limit != 60) {{ return 6; }}
+    value = 0; settings_load();
+    if (s_cfg.charge_limit != 0) {{ return 7; }}
+    if (settings_charge_limit_index(90) != 1 || settings_charge_limit_index(100) != -1 ||
+        settings_charge_limit_index(0) != 0) {{ return 8; }}
+    fail_set = 1; settings_save();
+    return commits ? 3 : 0;
+}}
 ''')
         exe = temp_path / "test.exe"
         subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(temp_path), "-I", str(ROOT / "main"), str(test), "-o", str(exe)], check=True)
