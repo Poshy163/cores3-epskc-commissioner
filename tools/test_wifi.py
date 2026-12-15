@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     source = (args.source or root / 'main/main.c').read_text(encoding='utf-8')
-    start = source.index('static esp_err_t wifi_config_from_credentials(')
+    start = source.index('#define WIFI_AP_RETRIES_BEFORE_NEXT')
     end = source.index('static int cmd_wifi(', start)
     compiler = [args.cc]
     if Path(args.cc).stem == 'zig':
@@ -43,8 +43,11 @@ def main():
         status_end = source.index('/*\n * Fast at first', status_start)
         event_start = source.index('static void on_wifi(')
         event_end = source.index('/* Stop the current station attempt', event_start)
+        supervisor_start = source.index('static void reconnect_timer_cb(')
+        supervisor_end = source.index('/*\n * Console log policy', supervisor_start)
         (tmp / 'wifi_status_production.inc').write_text(
-            source[status_start:status_end] + source[event_start:event_end], encoding='utf-8')
+            source[status_start:status_end] + source[event_start:event_end] +
+            source[supervisor_start:supervisor_end], encoding='utf-8')
         (tmp / 'esp_err.h').write_text(
             '#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n', encoding='utf-8')
         shutil.copyfile(root / 'tools/tests/wifi_status_harness.c', tmp / 'status.c')

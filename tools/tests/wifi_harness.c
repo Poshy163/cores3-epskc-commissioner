@@ -7,7 +7,16 @@
 
 typedef int esp_err_t;
 typedef unsigned EventBits_t;
-typedef struct { struct { unsigned char ssid[32], password[64]; } sta; } wifi_config_t;
+typedef enum { WIFI_FAST_SCAN = 0, WIFI_ALL_CHANNEL_SCAN } wifi_scan_method_t;
+typedef enum { WIFI_CONNECT_AP_BY_SIGNAL = 0, WIFI_CONNECT_AP_BY_SECURITY } wifi_sort_method_t;
+typedef struct {
+    struct {
+        unsigned char ssid[32], password[64];
+        wifi_scan_method_t scan_method;
+        wifi_sort_method_t sort_method;
+        uint8_t failure_retry_cnt;
+    } sta;
+} wifi_config_t;
 typedef struct { char ssid[33]; int rssi; int authmode; } wifi_ap_record_t;
 typedef struct { char ssid[33]; int rssi; bool secured; } wifi_scan_rec_t;
 typedef struct { int unused; } wifi_scan_config_t;
@@ -66,6 +75,7 @@ static esp_err_t esp_wifi_set_config(int interface, wifi_config_t *cfg) {
     return ESP_OK;
 }
 static esp_err_t esp_wifi_connect(void) { connects++; return ESP_OK; }
+static esp_err_t wifi_connect_attempt(void) { return esp_wifi_connect(); }
 static EventBits_t xEventGroupClearBits(int group, EventBits_t bits) { return 0; }
 static EventBits_t xEventGroupWaitBits(int group, EventBits_t bits, int clear, int all, unsigned timeout) {
     return verdict;
@@ -123,6 +133,13 @@ int main(void) {
     assert(wifi_config_from_credentials(boot_ssid, boot_psk, &boot_config) == ESP_OK);
     assert(memcmp(boot_config.sta.ssid, boot_ssid, 32) == 0);
     assert(memcmp(boot_config.sta.password, boot_psk, 64) == 0);
+    /* Every join scans all channels, takes the strongest AP of the SSID and
+     * moves on to the next one after WIFI_AP_RETRIES_BEFORE_NEXT retries. */
+    assert(boot_config.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    assert(boot_config.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL);
+    assert(boot_config.sta.failure_retry_cnt == WIFI_AP_RETRIES_BEFORE_NEXT);
+    assert(WIFI_AP_RETRIES_BEFORE_NEXT > 0);
+    assert(!wifi_prefer_strongest_ap(&boot_config));
     assert(wifi_config_from_credentials("open-network", "", &boot_config) == ESP_OK);
     assert(strcmp((char *)boot_config.sta.ssid, "open-network") == 0);
     for (size_t i = 0; i < sizeof(boot_config.sta.password); ++i) {
@@ -137,6 +154,43 @@ int main(void) {
         "12345678901234567890123456789012345678901234567890123456789012345",
         &boot_config) == ESP_ERR_INVALID_ARG);
     assert(memcmp(&boot_config, &before_invalid, sizeof(boot_config)) == 0);
+
+    /* Credentials saved by older firmware (fast scan, no retry limit) are
+     * switched once at boot, keep their SSID and password, then are left alone. */
+    reset();
+    wifi_prefer_strongest_ap_for_saved_network();
+    assert(set_calls == 1);
+    assert(persisted.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    assert(persisted.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL);
+    assert(persisted.sta.failure_retry_cnt == WIFI_AP_RETRIES_BEFORE_NEXT);
+    assert(strcmp((char *)persisted.sta.ssid, "previous") == 0);
+    assert(strcmp((char *)persisted.sta.password, "previous-password") == 0);
+    wifi_prefer_strongest_ap_for_saved_network();
+    assert(set_calls == 1);
+    /* Each field alone is enough to need the update. */
+    for (int field = 0; field < 3; field++) {
+        reset();
+        wifi_prefer_strongest_ap(&current);
+        if (field == 0) current.sta.scan_method = WIFI_FAST_SCAN;
+        if (field == 1) current.sta.sort_method = WIFI_CONNECT_AP_BY_SECURITY;
+        if (field == 2) current.sta.failure_retry_cnt = 0;
+        wifi_prefer_strongest_ap_for_saved_network();
+        assert(set_calls == 1);
+        assert(persisted.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+        assert(persisted.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL);
+        assert(persisted.sta.failure_retry_cnt == WIFI_AP_RETRIES_BEFORE_NEXT);
+    }
+    /* Nothing saved, an unreadable config or a rejected write changes nothing. */
+    reset(); memset(&current, 0, sizeof(current)); persisted = current;
+    wifi_prefer_strongest_ap_for_saved_network();
+    assert(set_calls == 0 && persisted.sta.scan_method == WIFI_FAST_SCAN);
+    reset(); fail_snapshot = 1;
+    wifi_prefer_strongest_ap_for_saved_network();
+    assert(set_calls == 0 && persisted.sta.scan_method == WIFI_FAST_SCAN);
+    reset(); fail_set_at = 1;
+    wifi_prefer_strongest_ap_for_saved_network();
+    assert(set_calls == 1 && persisted.sta.scan_method == WIFI_FAST_SCAN);
+    assert(strcmp((char *)persisted.sta.ssid, "previous") == 0);
 
     /* Force external API failures through the actual production branches. */
     reset(); fail_storage_ram = 1;
@@ -153,8 +207,12 @@ int main(void) {
     assert(strcmp((char *)persisted.sta.ssid, "previous") == 0);
 
     reset(); verdict = WIFI_FAIL_BIT;
+    const wifi_config_t before_failed_join = current;
     assert(app_wifi_join("candidate", "candidate-pass", 20000) != ESP_OK);
     assert(strcmp((char *)current.sta.ssid, "previous") == 0);
+    /* The rollback restores the previous network byte for byte, scan mode
+     * included: a rejected candidate never rewrites how it is joined. */
+    assert(memcmp(&current, &before_failed_join, sizeof(current)) == 0);
     assert(strcmp((char *)persisted.sta.ssid, "previous") == 0);
     assert(!s_wifi_hold && !s_join_active && storage == WIFI_STORAGE_FLASH);
 
@@ -175,6 +233,9 @@ int main(void) {
     reset();
     assert(app_wifi_join("candidate", "candidate-pass", 20000) == ESP_OK);
     assert(strcmp((char *)persisted.sta.ssid, "candidate") == 0);
+    assert(persisted.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    assert(persisted.sta.sort_method == WIFI_CONNECT_AP_BY_SIGNAL);
+    assert(persisted.sta.failure_retry_cnt == WIFI_AP_RETRIES_BEFORE_NEXT);
 
     reset(); char ssid32[33], psk64[65];
     memset(ssid32, 's', 32); ssid32[32] = 0;
@@ -215,6 +276,6 @@ int main(void) {
     }
     assert(!parse_udp_port(NULL, &port) && !parse_udp_port("1", NULL));
 #endif
-    puts("Wi-Fi production regression checks passed (boot credentials, 18 scenarios + UDP port boundaries)");
+    puts("Wi-Fi production regression checks passed (boot credentials, strongest-AP selection and its saved-network update, 18 scenarios + UDP port boundaries)");
     return 0;
 }

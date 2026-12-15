@@ -43,7 +43,19 @@ static void exit_critical(portMUX_TYPE *lock) {
 #define portENTER_CRITICAL(lock) enter_critical(lock)
 #define portEXIT_CRITICAL(lock) exit_critical(lock)
 static int64_t now_us;
-static int s_wifi_events = 1, s_retries;
+static int s_retries;
+static void *s_wifi_events = (void *)1;
+static volatile bool s_shutting_down;
+typedef struct { struct { unsigned char ssid[32]; } sta; } wifi_config_t;
+#define WIFI_IF_STA 0
+static bool stored_credentials = true;
+static esp_err_t esp_wifi_get_config(int interface, wifi_config_t *cfg) {
+    assert(!critical_depth && interface == WIFI_IF_STA);
+    memset(cfg, 0, sizeof(*cfg));
+    if (stored_credentials) cfg->sta.ssid[0] = 'n';
+    return ESP_OK;
+}
+static const char *esp_err_to_name(esp_err_t err) { (void)err; return "injected"; }
 static unsigned event_bits;
 static bool s_wifi_hold, s_join_active, s_have_credentials;
 static atomic_bool s_supervisor_on = true;
@@ -73,11 +85,14 @@ static esp_err_t esp_wifi_connect(void) { assert(!critical_depth); ++driver_conn
 static esp_err_t esp_netif_create_ip6_linklocal(esp_netif_t *target) {
     assert(!critical_depth && target == s_sta_netif); return ESP_OK;
 }
-static void xEventGroupClearBits(int group, unsigned bits) {
+static void xEventGroupClearBits(void *group, unsigned bits) {
     assert(!critical_depth && group == s_wifi_events); event_bits &= ~bits;
 }
-static void xEventGroupSetBits(int group, unsigned bits) {
+static void xEventGroupSetBits(void *group, unsigned bits) {
     assert(!critical_depth && group == s_wifi_events); event_bits |= bits;
+}
+static unsigned xEventGroupGetBits(void *group) {
+    assert(!critical_depth && group == s_wifi_events); return event_bits;
 }
 static void ui_set_wifi(const char *ssid, const char *ip) {
     assert(!critical_depth && !ssid && !ip);
@@ -174,6 +189,63 @@ int main(void) {
     assert(status.associated_ms == 1000 && status.last_disconnect_age_ms == 1000);
     assert(config_reads == 0 && driver_connects == connect_before && critical_depth == 0);
     assert(critical_entries > 0);
+
+    /* The supervisor. A connect stays silent for its whole all-channel scan
+     * and any driver retries, so the watchdog leaves an attempt alone until
+     * WIFI_ATTEMPT_GRACE_US says it was lost, and nothing connects on top of
+     * an association that is still waiting for DHCP. */
+    (void) s_watchdog_timer;
+    s_supervisor_on = true; s_reconnect_timer = (void *)1; timer_pending = false;
+    now_us = 100000000; disconnected();
+    assert(timer_pending && !wifi_attempt_running() && !wifi_associated_now());
+    timer_pending = false;
+    const int ladder_connects = driver_connects;
+    reconnect_timer_cb(NULL);
+    assert(driver_connects == ladder_connects + 1 && wifi_attempt_running());
+    const int step = s_backoff_step;
+    now_us += 2400000; wifi_watchdog_cb(NULL);                /* still scanning */
+    assert(!timer_pending && s_backoff_step == step);
+    now_us += WIFI_ATTEMPT_GRACE_US - 2400000 - 1; wifi_watchdog_cb(NULL);
+    assert(!timer_pending && s_backoff_step == step);         /* last moment of grace */
+    now_us += 1; wifi_watchdog_cb(NULL);                      /* no event since: lost */
+    assert(timer_pending && s_backoff_step == step + 1);
+    timer_pending = false;
+    reconnect_timer_cb(NULL);
+    assert(driver_connects == ladder_connects + 2 && wifi_attempt_running());
+    /* Associated without an address yet: the ladder and the watchdog wait. */
+    connected();
+    assert(!(event_bits & WIFI_CONNECTED_BIT) && wifi_associated_now() && !wifi_attempt_running());
+    now_us += 2 * (int64_t) WIFI_ATTEMPT_GRACE_US;
+    reconnect_timer_cb(NULL); wifi_watchdog_cb(NULL);
+    assert(driver_connects == ladder_connects + 2 && !timer_pending);
+    /* The link drops, and the next attempt fails outright: a refused or
+     * missing AP ends with DISCONNECTED alone. That event ends the attempt,
+     * so were the ladder step it arms lost, the next watchdog pass re-arms at
+     * once instead of waiting out the grace period. */
+    disconnected();
+    assert(timer_pending && !wifi_attempt_running() && !wifi_associated_now());
+    timer_pending = false; reconnect_timer_cb(NULL);
+    assert(driver_connects == ladder_connects + 3 && wifi_attempt_running());
+    now_us += 2400000; disconnected();
+    assert(timer_pending && !wifi_attempt_running());
+    timer_pending = false; wifi_watchdog_cb(NULL);
+    assert(timer_pending);
+    /* A pending step, missing credentials, a join, a hold or a restart: quiet. */
+    const int quiet_step = s_backoff_step;
+    wifi_watchdog_cb(NULL);                                   /* step already pending */
+    timer_pending = false; stored_credentials = false; wifi_watchdog_cb(NULL);
+    assert(!timer_pending && !s_have_credentials);
+    stored_credentials = true;
+    s_join_active = true; wifi_watchdog_cb(NULL); reconnect_timer_cb(NULL); s_join_active = false;
+    s_wifi_hold = true; wifi_watchdog_cb(NULL); reconnect_timer_cb(NULL); s_wifi_hold = false;
+    s_shutting_down = true; wifi_watchdog_cb(NULL); reconnect_timer_cb(NULL); s_shutting_down = false;
+    assert(!timer_pending && s_backoff_step == quiet_step);
+    assert(driver_connects == ladder_connects + 3 && critical_depth == 0);
+    /* Connected with an address: the ladder timer is a no-op. */
+    connected(); got_ip(); reconnect_timer_cb(NULL); wifi_watchdog_cb(NULL);
+    assert(driver_connects == ladder_connects + 3 && !timer_pending);
+    assert(wifi_associated_now() && !wifi_attempt_running());
     puts("PASS production Wi-Fi telemetry: event ages, IP ownership, signal validity, racing reconnects and lock boundaries");
+    puts("PASS production Wi-Fi supervisor: slow attempts left alone, lost ones re-armed after the grace period, no connect on top of an association");
     return 0;
 }

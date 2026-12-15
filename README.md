@@ -48,7 +48,9 @@ Two ways to get the device online:
 
 ### Staying online
 
-A border router is only useful while its backbone is up, so the device keeps trying to reconnect for as long as it holds credentials. Attempts are immediate for the first three, then back off 1, 2, 5, 15 and 30 seconds to a ceiling of one attempt a minute, which it will sustain indefinitely. A ten-second watchdog re-arms the ladder if an attempt is ever lost. Nothing about an outage is fatal: an access point that reboots, changes channel or is switched off for a week is picked up again when it returns.
+A border router is only useful while its backbone is up, so the device keeps trying to reconnect for as long as it holds credentials. Attempts are immediate for the first three, then back off 1, 2, 5, 15 and 30 seconds to a ceiling of one attempt a minute, which it will sustain indefinitely. A watchdog checks every fifteen seconds and re-arms the ladder if it ever stalls; it leaves a connect that is still scanning alone, and counts one that the driver accepted but never finished as lost after a minute. Nothing about an outage is fatal: an access point that reboots, changes channel or is switched off for a week is picked up again when it returns.
+
+When several access points serve the same network (a mesh, or UniFi access points sharing one SSID), every connect scans all channels and joins the strongest one, not the first found in channel order. An access point that refuses the device gets two retries before the driver moves on to the next strongest, so one misconfigured access point cannot keep it offline. Credentials saved by older firmware are switched over once, at the first boot. `status` shows the channel and the BSSID of the access point in use.
 
 A new password is tested in RAM and only written to flash once it has actually connected, so a reset or a power cut while a wrong one is being tried can no longer destroy the credentials that were working. A failed attempt leaves the previous network in flash untouched.
 

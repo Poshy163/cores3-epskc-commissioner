@@ -100,6 +100,9 @@ static uint32_t s_disconnect_count, s_wifi_status_generation;
 static uint16_t s_last_disc_reason;
 static int64_t s_last_disc_us, s_last_conn_us, s_associated_us;
 static bool s_wifi_associated, s_association_recorded, s_disconnect_recorded;
+/* When the last connect attempt was accepted by the driver; 0 once it has
+ * ended in a CONNECTED or DISCONNECTED event. */
+static int64_t s_attempt_started_us;
 
 /* Caller holds s_wifi_status_lock. Ages share the same monotonic sample time. */
 static void wifi_status_copy_locked(app_wifi_status_t *out, int64_t now_us)
@@ -150,6 +153,50 @@ void app_wifi_get_status(app_wifi_status_t *out)
     out->supervisor_on = atomic_load(&s_supervisor_on);
     out->retry_step = atomic_load(&s_backoff_step);
     out->reconnect_pending = s_reconnect_timer != NULL && esp_timer_is_active(s_reconnect_timer);
+}
+
+/*
+ * Every esp_wifi_connect() goes through here, so the watchdog can tell an
+ * attempt that is still running from one that was lost. A connect stays
+ * silent for its whole all-channel scan (2.4 s on the bench), and the
+ * driver's retries on access points that refuse the station add to that.
+ */
+static esp_err_t wifi_connect_attempt(void)
+{
+    esp_err_t err = esp_wifi_connect();
+    if (err == ESP_OK) {
+        const int64_t now_us = esp_timer_get_time();
+        portENTER_CRITICAL(&s_wifi_status_lock);
+        s_attempt_started_us = now_us;
+        portEXIT_CRITICAL(&s_wifi_status_lock);
+    }
+    return err;
+}
+
+/* Associated and waiting for DHCP: the link is up and GOT_IP ends the ladder.
+ * A connect issued now lands on top of the new association. */
+static bool wifi_associated_now(void)
+{
+    portENTER_CRITICAL(&s_wifi_status_lock);
+    const bool associated = s_wifi_associated;
+    portEXIT_CRITICAL(&s_wifi_status_lock);
+    return associated;
+}
+
+/* An attempt older than this with no event yet counts as lost. It covers the
+ * scan plus two retries on each refusing access point. */
+#define WIFI_ATTEMPT_GRACE_US (60 * 1000 * 1000)
+
+/* An accepted attempt that no CONNECTED or DISCONNECTED event has ended yet
+ * and that is still inside its grace period. */
+static bool wifi_attempt_running(void)
+{
+    const int64_t now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&s_wifi_status_lock);
+    const bool running = s_attempt_started_us != 0 &&
+                         now_us - s_attempt_started_us < WIFI_ATTEMPT_GRACE_US;
+    portEXIT_CRITICAL(&s_wifi_status_lock);
+    return running;
 }
 
 /*
@@ -230,7 +277,7 @@ static void schedule_reconnect(void)
          * silently doing nothing. */
         if (s_retries < 5) {
             s_retries++;
-            esp_wifi_connect();
+            (void) wifi_connect_attempt();
         }
         return;
     }
@@ -252,10 +299,10 @@ static void reconnect_timer_cb(void *arg)
     if (!s_supervisor_on || s_wifi_hold || s_join_active || s_shutting_down) {
         return;   /* the join path, a deliberate leave or a restart owns the radio */
     }
-    if (xEventGroupGetBits(s_wifi_events) & WIFI_CONNECTED_BIT) {
+    if ((xEventGroupGetBits(s_wifi_events) & WIFI_CONNECTED_BIT) || wifi_associated_now()) {
         return;
     }
-    esp_err_t err = esp_wifi_connect();
+    esp_err_t err = wifi_connect_attempt();
     if (err != ESP_OK) {
         /* A rejected call raises no disconnect event, so nothing else would
          * schedule the next attempt. Re-arm here or the supervisor stalls. */
@@ -301,6 +348,12 @@ static void wifi_watchdog_cb(void *arg)
      * use it to release a hold after a failed rollback or deliberate leave. */
 
     if (s_reconnect_timer != NULL && esp_timer_is_active(s_reconnect_timer)) {
+        return;
+    }
+    if (wifi_associated_now() || wifi_attempt_running()) {
+        /* Slow, not lost. Re-arming here used to collect ESP_ERR_WIFI_CONN
+         * ("sta is connecting") from the driver and, once the station had
+         * associated, fire one more connect on top of the new link. */
         return;
     }
     ESP_LOGW(TAG, "Wi-Fi down with no attempt pending; re-arming");
@@ -448,11 +501,12 @@ static void refresh_wifi_ui(void)
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        (void) wifi_connect_attempt();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         const int64_t now_us = esp_timer_get_time();
         portENTER_CRITICAL(&s_wifi_status_lock);
         s_wifi_associated = s_association_recorded = true;
+        s_attempt_started_us = 0;
         s_associated_us = now_us;
         ++s_wifi_status_generation;
         portEXIT_CRITICAL(&s_wifi_status_lock);
@@ -477,6 +531,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_last_disc_us = now_us;
         s_disconnect_recorded = true;
         s_wifi_associated = s_association_recorded = false;
+        s_attempt_started_us = 0;
         strcpy(s_ip, "-");
         strcpy(s_ip6, "-");
         ++s_wifi_status_generation;
@@ -493,7 +548,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
              * do something. */
             if (s_retries < 5) {
                 s_retries++;
-                esp_wifi_connect();
+                (void) wifi_connect_attempt();
             } else {
                 xEventGroupSetBits(s_wifi_events, WIFI_FAIL_BIT);
             }
@@ -578,6 +633,58 @@ static void wifi_disconnect_for_config_switch(void)
     }
 }
 
+/*
+ * One SSID, several access points. The home network serves it from three UniFi
+ * APs, and the bench device hears them on channels 1, 3, 5 and 10. The
+ * driver's default fast scan joins the first matching AP in channel order,
+ * which kept this device on a channel 5 AP at -78 dBm for months while one on
+ * channel 10 offered -49 dBm. Scan every channel and join the strongest AP.
+ *
+ * Signal order alone has a trap: an AP that refuses this station is the
+ * strongest again on every attempt. A UniFi per-client "AP lock" did exactly
+ * that, and a build without a retry limit never connected. failure_retry_cnt
+ * gives each AP that many retries before the driver moves on to the next
+ * strongest, and WIFI_EVENT_STA_DISCONNECTED is raised only once every AP
+ * found has failed (IDF Wi-Fi guide, "Station Connecting When Multiple APs Are
+ * Found"), so the reconnect supervisor still sees one failure per round.
+ */
+#define WIFI_AP_RETRIES_BEFORE_NEXT 2
+
+/* Returns true when the configuration changed. */
+static bool wifi_prefer_strongest_ap(wifi_config_t *cfg)
+{
+    const bool changed = cfg->sta.scan_method != WIFI_ALL_CHANNEL_SCAN ||
+                         cfg->sta.sort_method != WIFI_CONNECT_AP_BY_SIGNAL ||
+                         cfg->sta.failure_retry_cnt != WIFI_AP_RETRIES_BEFORE_NEXT;
+    cfg->sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    cfg->sta.failure_retry_cnt = WIFI_AP_RETRIES_BEFORE_NEXT;
+    return changed;
+}
+
+/*
+ * Credentials saved by earlier firmware carry the fast scan. Switch them once,
+ * before esp_wifi_start() makes the first connect. With WIFI_STORAGE_FLASH the
+ * driver persists the change (NVS keys sta.scan_method, sta.sort_method and
+ * sta.bss_retry), so later boots find nothing to do. Older firmware never
+ * writes those fields: going back to it keeps strongest-AP selection unless a
+ * build sets WIFI_FAST_SCAN on the saved network explicitly.
+ */
+static void wifi_prefer_strongest_ap_for_saved_network(void)
+{
+    wifi_config_t saved = { 0 };
+    if (esp_wifi_get_config(WIFI_IF_STA, &saved) != ESP_OK || saved.sta.ssid[0] == '\0' ||
+        !wifi_prefer_strongest_ap(&saved)) {
+        return;
+    }
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &saved);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "saved Wi-Fi network now joins its strongest access point");
+    } else {
+        ESP_LOGW(TAG, "could not update the saved Wi-Fi scan mode: %s", esp_err_to_name(err));
+    }
+}
+
 static esp_err_t wifi_config_from_credentials(const char *ssid, const char *pass,
                                                wifi_config_t *cfg)
 {
@@ -591,6 +698,7 @@ static esp_err_t wifi_config_from_credentials(const char *ssid, const char *pass
      * and a 64-digit hexadecimal PSK are both valid Wi-Fi credentials. */
     memcpy(cfg->sta.ssid, ssid, strlen(ssid));
     memcpy(cfg->sta.password, pass, strlen(pass));
+    (void) wifi_prefer_strongest_ap(cfg);
     return ESP_OK;
 }
 
@@ -656,7 +764,7 @@ esp_err_t app_wifi_join(const char *ssid, const char *pass, uint32_t timeout_ms)
 
     s_retries = 0;
     s_wifi_hold = false;
-    err = esp_wifi_connect();
+    err = wifi_connect_attempt();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "could not start Wi-Fi candidate \"%s\": %s",
                  ssid, esp_err_to_name(err));
@@ -712,7 +820,7 @@ rollback:
         if (had_previous) {
             s_wifi_hold = false;
             s_have_credentials = true;
-            esp_err_t reconnect_err = esp_wifi_connect();
+            esp_err_t reconnect_err = wifi_connect_attempt();
             if (reconnect_err == ESP_OK) {
                 ESP_LOGI(TAG, "restored previous Wi-Fi config for \"%.*s\"",
                          (int) sizeof(previous.sta.ssid),
@@ -2146,6 +2254,7 @@ void app_main(void)
         IP_EVENT, IP_EVENT_GOT_IP6, &on_wifi, NULL, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_FLASH)); /* reuse saved creds */
+    wifi_prefer_strongest_ap_for_saved_network();
     ESP_ERROR_CHECK(esp_wifi_start());
 
     /* Before the first sample, which applies it: the PMIC keeps whatever the
@@ -2175,7 +2284,7 @@ void app_main(void)
                                              CONFIG_EPSKC_WIFI_PASSWORD, &cfg) == ESP_OK) {
                 ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
                 esp_wifi_disconnect();
-                esp_wifi_connect();
+                (void) wifi_connect_attempt();
                 ESP_LOGI(TAG, "using compile-time Wi-Fi credentials for \"%s\"",
                          CONFIG_EPSKC_WIFI_SSID);
             } else {
