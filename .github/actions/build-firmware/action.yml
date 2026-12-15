@@ -10,6 +10,7 @@ runs:
         python3 -B tools/layout_check.py "$RUNNER_TEMP/layout.svg"
         python3 -B tools/test_release_manifest.py
         python3 -B tools/test_openthread_update.py
+        python3 -B tools/test_component_updates.py
     - name: Build with ESP-IDF
       uses: espressif/esp-idf-ci-action@v1
       with:

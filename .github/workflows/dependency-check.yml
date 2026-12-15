@@ -1,0 +1,67 @@
+# Dependabot cannot read ESP-IDF component manifests or the Mbed TLS tag the
+# desktop commissioner clones, so it never proposes firmware updates. This job
+# compares those pins with the ESP Component Registry and upstream releases
+# each week and keeps one issue open while updates are available. Closing the
+# issue dismisses the current set; a new release opens a fresh issue.
+name: Firmware dependency check
+
+on:
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: firmware-dependency-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare pins with the registry and upstream releases
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B tools/component_updates.py --markdown "$RUNNER_TEMP/report.md" \
+            --github-output "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTIONABLE: ${{ steps.report.outputs.actionable }}
+          FINGERPRINT: ${{ steps.report.outputs.fingerprint }}
+        run: |
+          title="Firmware dependency updates available"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf '\n[Workflow run](%s)\n' "$run_url" >> "$RUNNER_TEMP/report.md"
+          latest=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 1 \
+            --search "\"$title\" in:title author:app/github-actions sort:created-desc" \
+            --json number,state,body --jq '.[0] // {}')
+          number=$(jq -r '.number // empty' <<<"$latest")
+          state=$(jq -r '.state // empty' <<<"$latest")
+          previous=$(jq -r '.body // ""' <<<"$latest" | sed -n 's/.*<!-- fingerprint: \([0-9a-f]*\) -->.*/\1/p')
+
+          if [[ "$ACTIONABLE" == 0 ]]; then
+            if [[ "$state" == OPEN ]]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+                --comment "Every tracked firmware dependency is current ($run_url)."
+            fi
+          elif [[ "$state" == OPEN ]]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+            if [[ "$previous" != "$FINGERPRINT" ]]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" \
+                --body "New updates since the last check; the description lists them ($run_url)."
+            fi
+          elif [[ "$state" == CLOSED && "$previous" == "$FINGERPRINT" ]]; then
+            echo "These updates were already reported in #$number, which is closed."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body-file "$RUNNER_TEMP/report.md"
+          fi

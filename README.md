@@ -472,13 +472,23 @@ applies the ESP-IDF platform adapter with the H2 ACK-length fix. The H2 version
 includes both the core revision and adapter fingerprint. A normal Docker build
 writes the images to `dist/`.
 
-Dependabot checks GitHub Actions and the esptool Python requirement weekly.
+Dependabot checks GitHub Actions, the esptool Python requirement and the
+desktop commissioner's Debian base image weekly. Actions are pinned to major
+tags, so it opens a pull request only for a new major version.
 The **OpenThread release candidate** workflow checks upstream stable releases
 each Monday and can also run manually. It builds both targets with the proposed
 pin and uploads the images and manifest for review. To promote a release,
 update the checked-in pin through a pull request. The main firmware workflow
-verifies the source revision on both targets before publishing. ESP Component
-Registry packages are pinned by the project manifests and lockfile.
+verifies the source revision on both targets before publishing.
+
+ESP Component Registry packages are pinned by `main/idf_component.yml` and
+`dependencies.lock`, which Dependabot cannot read. The **Firmware dependency
+check** workflow compares them with the registry each Monday, together with
+ESP-IDF releases and the desktop commissioner's Mbed TLS tag, and keeps one
+issue open while updates are available. It separates updates that
+`idf.py update-dependencies` picks up from versions held back by a manifest pin
+or another package's constraint. Run `python tools/component_updates.py` for
+the same report locally.
 
 ### Desktop commissioner
 
