@@ -1,14 +1,14 @@
 {
   "schema": 2,
-  "source_commit": "6d8be395c90b1ab0c4647a43111c2bb583fccdf1",
-  "version": "6d8be39",
+  "source_commit": "0c67015e25a148ea3075b88bae43b7cdb3664294",
+  "version": "0c67015",
   "sdk": "v6.1.1",
-  "app_elf_sha256": "f8f907907d6763ebac751627ca42af76fdc20e894a92517536d069eae956a2d5",
+  "app_elf_sha256": "d2860783605b3aa88659dc48473b11db6ce89aa2b8c66ca0f78bc0a4409eb703",
   "artifacts": {
     "bootloader.bin": {
       "offset": "0x0",
       "bytes": 22128,
-      "sha256": "6118a94722e75483797faf7b06de94c4a78a7ece199c956ac4a32dcaa17985b0"
+      "sha256": "04b0f8e7287f4bfd2e9b8094ada019a66d4981a1837e4fa67c44a146c72b24f4"
     },
     "partition-table.bin": {
       "offset": "0x8000",
@@ -17,18 +17,18 @@
     },
     "epskc-commissioner-app.bin": {
       "offset": "0x10000",
-      "bytes": 2972096,
-      "sha256": "fbf6ec1d6dd3f88ae833b9dfa115b039919fcc0934acd08b0b78a40ed372e21c"
+      "bytes": 2973216,
+      "sha256": "5885c528faf2f610066fce9b2ae6735a6ca888ee548a4b0cb34859e26643c7f8"
     },
     "rcp-fw.bin": {
       "offset": "0x720000",
       "bytes": 655360,
-      "sha256": "7e0c7c8f5915543a1561e8257d15c9af5fcabbe8d19149e6d3d30251f16a73a2"
+      "sha256": "3395ceb7bc351a12539e0950a9d1a0949ea535ac1a57cbb958f82b30de2c1fd7"
     },
     "cores3-epskc-commissioner.bin": {
       "offset": "0x0",
       "bytes": 8126464,
-      "sha256": "22991dd1be1ff49fd8dd40343198509a67ffe3f307597572eeff9d8272e9a2b2"
+      "sha256": "70de1df46620d13ce601af41ee7866fc541b51f42c63f4072d92cc24dc332276"
     }
   }
 }
