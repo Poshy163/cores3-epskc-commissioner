@@ -627,7 +627,7 @@ def panels() -> dict[str, list[Box]]:
         "Limit    stops at 90%, resumes at 80%\n"
         "USB      present   4.68 V\nSystem   4.37 V\n"
         "Temp     PMIC 40 C   ESP32 37 C\n\n"
-        "Discharge  waiting for steady\ngauge data (10+ min, 2% drop)\n\n"
+        "Discharge  waiting for steady\nbattery data (10+ min, 2% drop)\n\n"
         "The AXP2101 has no current sensor,\nso there is no live mW figure.",
         14, power_content.x + 4, power_content.y + 4 + 62 + 6, W - 28,
         parent=power_content.name, clip=power_content.name,

@@ -25,6 +25,7 @@
 #include <math.h>
 #include <stdatomic.h>
 
+#include "battery_soc.h"
 #include "bsp/esp-bsp.h"
 #include "charge_limit.h"
 #include "driver/i2c_master.h"
@@ -140,32 +141,6 @@ static const char *charge_detail_str(uint8_t st2)
     }
 }
 
-/*
- * Open-circuit curve for a single Li-ion cell. Coarse by design: it only has
- * to stand in while the gauge re-converges. Load affects this estimate;
- * never apply an open-circuit curve to a cell being charged.
- */
-static int percent_from_mv(int mv)
-{
-    static const struct { int16_t mv; int8_t pct; } curve[] = {
-        { 4200, 100 }, { 4060, 90 }, { 3980, 80 }, { 3920, 70 },
-        { 3870, 60 },  { 3820, 50 }, { 3790, 40 }, { 3770, 30 },
-        { 3740, 20 },  { 3680, 10 }, { 3450, 5 },  { 3000, 0 },
-    };
-    const size_t n = sizeof(curve) / sizeof(curve[0]);
-    if (mv >= curve[0].mv) {
-        return 100;
-    }
-    for (size_t i = 1; i < n; i++) {
-        if (mv >= curve[i].mv) {
-            int span_mv = curve[i - 1].mv - curve[i].mv;
-            int span_pct = curve[i - 1].pct - curve[i].pct;
-            return curve[i].pct + ((mv - curve[i].mv) * span_pct + span_mv / 2) / span_mv;
-        }
-    }
-    return 0;
-}
-
 static esp_err_t read_pmic(power_status_t *out)
 {
     if (out == NULL) {
@@ -243,9 +218,12 @@ static esp_err_t read_pmic(power_status_t *out)
              * Switching the Base DIN battery out and back in restarts the
              * AXP2101's gauge, which then reports 0 % for several minutes
              * while it re-converges. A cell sitting at 4 V is plainly not
-             * empty, so read the voltage curve instead of showing 0 %.
+             * empty, so read the voltage curve instead of showing 0 %. The
+             * power task's estimate replaces this one-off reading; only a
+             * synchronous read before its first sample keeps it. The curve
+             * was measured under load: never apply it to a cell on charge.
              */
-            out->percent = percent_from_mv(out->batt_mv);
+            out->percent = (int) (battery_soc_from_mv((float) out->batt_mv) + 0.5f);
             out->percent_estimated = true;
         }
     }
@@ -362,8 +340,10 @@ static float s_die_temp = NAN;
 static int64_t s_sample_at;
 static esp_err_t s_sample_result = ESP_ERR_INVALID_STATE;
 static TaskHandle_t s_power_task;
+static battery_soc_t s_soc = BATTERY_SOC_INIT; /* power task only */
+static atomic_int s_soc_percent = -1;          /* its latest estimate, -1 unknown */
 
-esp_err_t power_read(power_status_t *out)
+static esp_err_t read_sample(power_status_t *out)
 {
     if (!out) {
         return ESP_ERR_INVALID_ARG;
@@ -375,6 +355,41 @@ esp_err_t power_read(power_status_t *out)
     esp_err_t result = read_pmic(out);
     xSemaphoreGive(s_pmic_mutex);
     return result;
+}
+
+esp_err_t power_read(power_status_t *out)
+{
+    esp_err_t result = read_sample(out);
+    /* Fresh registers, but the same battery percentage every other reader
+     * sees: the estimate needs the history only the power task keeps. */
+    if (result == ESP_OK && out->present) {
+        const int pct = atomic_load(&s_soc_percent);
+        if (pct >= 0) {
+            out->percent = pct;
+            out->percent_estimated = false;
+        }
+    }
+    return result;
+}
+
+/* Replace the gauge's percent with the runtime estimate (battery_soc.h). */
+static void estimate_charge(power_status_t *ps, int64_t now_us)
+{
+    const battery_soc_input_t in = {
+        .present = ps->present,
+        .usb = ps->vbus,
+        .charging = ps->charging,
+        .done = ps->full,
+        .phase = ps->raw_st2 & 0x07,
+        .batt_mv = ps->batt_mv,
+        .gauge_pct = ps->percent_estimated ? -1 : ps->percent,
+    };
+    const int pct = battery_soc_update(&s_soc, &in, now_us);
+    if (pct >= 0) {
+        ps->percent = pct;
+        ps->percent_estimated = false;
+    }
+    atomic_store(&s_soc_percent, pct);
 }
 
 esp_err_t power_read_register(uint8_t reg, uint8_t *value)
@@ -422,8 +437,11 @@ esp_err_t power_cached(power_status_t *out, float *esp_temp_c)
 static void sample_power(bool first)
 {
     power_status_t ps = {0};
-    esp_err_t result = power_read(&ps);
+    esp_err_t result = read_sample(&ps);
+    int64_t now = esp_timer_get_time();
     if (result == ESP_OK) {
+        /* The charge limit acts on the estimate, as Matter and the screen do. */
+        estimate_charge(&ps, now);
         xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
         apply_charge_limit(&ps);
         xSemaphoreGive(s_pmic_mutex);
@@ -432,7 +450,6 @@ static void sample_power(bool first)
     if (!power_esp_temp(&die_temp)) {
         die_temp = NAN;
     }
-    int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_sample_lock);
     s_sample = ps;
     s_die_temp = die_temp;
@@ -489,8 +506,9 @@ size_t power_task_stack_free(void)
 
 /*
  * One sample a minute, twelve kept: the estimate uses the oldest sample still
- * in the window against the newest. Gauge resolution is 1 %, so under ten
- * minutes the rate would be dominated by quantisation and is withheld.
+ * in the window against the newest. The charge estimate is reported in whole
+ * percent, so under ten minutes the rate would be dominated by quantisation
+ * and is withheld.
  */
 #define HIST_N 12
 static portMUX_TYPE s_hist_lock = portMUX_INITIALIZER_UNLOCKED;

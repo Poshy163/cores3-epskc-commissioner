@@ -5,7 +5,8 @@
  * What the AXP2101 cannot do: measure current. Its ADC has VBAT, VBUS, VSYS,
  * a thermistor input and die temperature -- no battery-current channel (the
  * older AXP192 had one). So there is no live mW figure; the closest honest
- * substitute is the discharge rate derived from the gauge over time, below.
+ * substitute is the discharge rate derived from the charge estimate over
+ * time, below.
  */
 #pragma once
 
@@ -20,7 +21,9 @@ extern "C" {
 #endif
 
 typedef struct {
-    int  percent;    /* 0-100, -1 if no battery / gauge unreadable */
+    int  percent;    /* 0-100: share of on-battery runtime left, from the
+                      * power task's estimate (battery_soc.h); -1 if no
+                      * battery or no estimate yet */
     int  batt_mv;    /* VBAT rail in mV, -1 if unreadable; valid even when
                       * the present bit is clear, which is what tells a truly
                       * absent battery from a mis-detected one */
@@ -28,9 +31,11 @@ typedef struct {
     int  vsys_mv;    /* system rail, -1 if unreadable */
     int  pmic_temp_c;/* PMIC die temperature, INT32_MIN if unreadable */
     bool present;    /* battery detected by the PMIC */
-    bool percent_estimated; /* percent came from the cell voltage because the
-                             * gauge restarted (battery switched out and back
-                             * in) and still reports 0 % */
+    bool percent_estimated; /* percent is a one-off reading of the voltage
+                             * curve because the gauge restarted (battery
+                             * switched out and back in) and still reports
+                             * 0 %; only a synchronous read before the power
+                             * task's first sample returns one */
     bool charging;
     bool full;       /* charger reports charge-done */
     bool vbus;       /* 5V input (USB) present */
@@ -73,8 +78,8 @@ bool power_esp_temp(float *celsius);
  * storage is rate-limited to once per minute. Pass
  * on_battery=false (USB present) to reset the history, since charging makes
  * the numbers meaningless. power_discharge_rate() reports false until there
- * is at least ten minutes of continuous gauge-only battery history and a
- * two-point drop. Gaps, invalid samples and upward gauge corrections reset it.
+ * is at least ten minutes of continuous battery history and a two-point
+ * drop. Gaps, invalid samples and upward corrections reset it.
  */
 void power_note_sample(int percent, bool on_battery);
 bool power_discharge_rate(float *pct_per_hour, int *minutes_left);

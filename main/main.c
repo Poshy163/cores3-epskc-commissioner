@@ -1831,7 +1831,7 @@ static int cmd_power(int argc, char **argv)
                power_discharge_rate(&rate, &mins)) {
         printf("discharge: %.1f %%/h  ~%dh%02dm left\n", rate, mins / 60, mins % 60);
     } else {
-        printf("discharge: waiting for steady gauge data (10+ min, 2%% drop)\n");
+        printf("discharge: waiting for steady battery data (10+ min, 2%% drop)\n");
     }
     return 0;
 }
@@ -2116,6 +2116,12 @@ static int cmd_batt(int argc, char **argv)
                    ps.percent_estimated ? " est" : "", ps.batt_mv);
         } else {
             printf("battery : unknown  (%d mV)\n", ps.batt_mv);
+        }
+        /* The AXP2101's own state of charge (register 0xA4), for comparison:
+         * the percentage above is the runtime estimate (battery_soc.h). */
+        uint8_t gauge;
+        if (power_read_register(0xA4, &gauge) == ESP_OK && gauge <= 100) {
+            printf("gauge   : %u%% (the PMIC's own estimate)\n", (unsigned) gauge);
         }
         printf("state   : %s  vbus: %s\n",
                ps.charge_detail,

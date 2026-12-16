@@ -253,8 +253,9 @@ independently of the PC recorder; the OTBR REST integration alone does not
 provide these entities. Home Assistant's [Matter sensor mappings](https://github.com/home-assistant/core/blob/2026.9.2/homeassistant/components/matter/sensor.py)
 support these standard attributes.
 
-Battery percentage uses the same gauge samples as the display and is encoded
-in Matter's half-percent units (100% = 200). Missing, invalid, voltage-estimated,
+Battery percentage is the same runtime estimate the display shows (see the
+battery percentage notes under [Settings](#settings)) and is encoded in
+Matter's half-percent units (100% = 200). Missing, invalid, voltage-estimated,
 or stale (60 seconds without a fresh sample) percentages become unknown.
 Cell voltage has independent validity and is sent at most once a minute;
 validity transitions are immediate. Percentage and charge-state changes are
@@ -262,7 +263,10 @@ published from the existing 10-second samples, including with the screen off.
 The charger state distinguishes charging, full charge and not charging; a
 battery held by the charge limit reports not charging.
 The required non-nullable charge-level flag uses warning below 15% and critical
-at 5% or below, retaining its last known value when the gauge is unknown.
+at 5% or below, retaining its last known value when the percentage is unknown.
+Replaying the 2026-12-16 run-down, the warning comes about 35 minutes before
+the battery runs out and critical about 12 minutes before; the PMIC's gauge
+gave 7 minutes' warning.
 Live attributes are not persisted to flash.
 
 For an already-paired device, refresh its Matter interview if the new endpoint
@@ -285,7 +289,7 @@ diagnostic entities, disabled by default.
 
 Wi-Fi, screen brightness and sleep timeout, a live power page, Thread options (router preference, fixed channel for new networks, share-code lifetime, REST toggles), Matter pairing (see [Matter and Home Assistant topology](#matter-and-home-assistant-topology)), device name, an About page with firmware hash and uptime, plus Reboot and Factory reset.
 
-The power page reports battery percentage, voltages, PMIC and ESP32 temperatures, charge state, and a discharge rate estimated from the gauge. There is no live wattage: the AXP2101 has no current-sense channel.
+The power page reports battery percentage, voltages, PMIC and ESP32 temperatures, charge state, and a discharge rate estimated from the battery percentage. There is no live wattage: the AXP2101 has no current-sense channel.
 
 The power page also sets a **charge limit**: Off, 90%, 80% or 60%, with 80% as
 the default. Left alone, the AXP2101 keeps the cell at 100% and starts a new
@@ -296,7 +300,7 @@ only 10 points below it. Short unplugs and gauge wobble no longer start a
 charge, and the cell rests between 70% and 80%. USB keeps powering the device
 while charging is off; the battery takes over only when USB goes away. Nothing
 drains a battery that is above the limit: it comes down as the device runs on
-battery. If the gauge cannot be read, the firmware never pauses charging on a
+battery. If the percentage is unknown, the firmware never pauses charging on a
 guess, and a cell below about 3.8 V is charged anyway. Home Assistant shows
 **Not charging** while the limit holds. `batt` shows the limit and whether
 charging is on hold, `batt limit off|90|80|60` changes it, `batt regs` dumps
@@ -319,14 +323,28 @@ then turns off at the saved sleep timeout. Touching restores the saved brightnes
 camera and sharing screens stay bright. Live labels stop refreshing while the
 screen is off. These changes do not overwrite saved screen preferences.
 
-Battery percentages marked `~` in the header or `est` on the power page are
-coarse voltage estimates, affected by load and cell condition. This fallback is
-withheld on USB because charging voltage is unsuitable for the discharge curve.
-A valid zero gauge reading near empty stays zero. Unknown telemetry is not
-reported as a negative percentage. Time remaining needs at least ten minutes
-and a two-point gauge drop; charging, missing data, long sampling gaps and upward
-gauge corrections invalidate the history. It is an extrapolation of recent use,
-not a calibrated runtime guarantee.
+The battery percentage is the share of battery runtime left, not the
+AXP2101's own gauge. On 2026-12-16 a run-down from the gauge's 88% lasted
+3 hours 48 minutes, but the gauge took 87 minutes to fall from 88% to 70% and
+only 44 minutes from 50% to empty. On battery the firmware reads the
+percentage from the cell voltage under load, through a curve measured on that
+run, so each percent is about 2.6 minutes and a full battery lasts about
+4 hours 20 minutes with the screen asleep. When USB goes away it keeps the last
+value for three minutes while it averages the voltage, then takes the curve's
+reading once. After that the percentage only falls, by at most 1% a minute, so
+load bursts and noisy readings do not move it, and an unplug shorter than three
+minutes changes nothing. A lit screen draws more current and lowers the
+voltage, so the percentage falls faster while it is on. On USB the percentage
+keeps its value and climbs while the charger runs, about 0.9% a minute at its
+200 mA; it reads 100% only once the charger reports the charge done. After a
+restart on USB it starts again from the gauge, and `batt` shows the gauge
+beside it. The curve above 88% is extrapolated, and an ageing cell will need
+the curve measured again.
+
+Unknown telemetry is not reported as a negative percentage. Time remaining
+needs at least ten minutes and a two-point drop on battery; charging, missing
+data, long sampling gaps and upward corrections invalidate the history. It is
+an extrapolation of recent use, not a guarantee.
 
 For longer discharge tests, `GET /power/history?after=0&limit=120` on the REST
 port returns paged battery telemetry. `boot_id` identifies a boot, `seq` orders
@@ -374,7 +392,7 @@ Wi-Fi power management follows the power source. On USB the radio never dozes, w
 | `logs [cur\|prev [lines]]` | where `/logs` stands, or the last lines of this or the previous boot, over USB |
 | `power` | voltages, temperatures, discharge rate |
 | `settings` | show persisted settings |
-| `batt [limit off\|90\|80\|60\|regs]` | battery %, voltage, charge state and charge limit; set the limit; dump the charger registers |
+| `batt [limit off\|90\|80\|60\|regs]` | battery % beside the PMIC's own gauge, voltage, charge state and charge limit; set the limit; dump the charger registers |
 | `name <name>` | set the shared Matter/MeshCoP border-router name; republished immediately |
 | `matter [status\|code\|open [seconds]\|close\|ble on\|off]` | inspect, open or close Matter commissioning; switch Bluetooth pairing |
 | `camtest` | capture up to 40 frames, report QR decoding separately; fails on capture errors |

@@ -31,6 +31,7 @@ def test_actual_power(cc: list[str]) -> None:
 #include <stddef.h>
 #include <string.h>
 #include "power.h"
+#include "battery_soc.h"
 ''' + constants + '''
 static int failed_reg = -1, soc = 100, adc = 4118, reads, st1 = 0x28, st2 = 4, chg_ctrl = 0x0e;
 static esp_err_t ensure_init(void) { return ESP_OK; }
@@ -117,6 +118,7 @@ def test_headless_sampling(cc: list[str]) -> None:
 #include <stddef.h>
 #include <stdatomic.h>
 #include "power.h"
+#include "battery_soc.h"
 typedef int StaticSemaphore_t, *SemaphoreHandle_t, portMUX_TYPE, StaticTask_t;
 typedef uint32_t TickType_t, StackType_t;
 #define portMUX_INITIALIZER_UNLOCKED 0
@@ -189,6 +191,16 @@ int main(void) {
     result=ESP_ERR_INVALID_STATE; tick();
     assert(profiles==3 && external && discharge==-1 && !on_battery);
     assert(logs==4 && reports==4 && power_cached(&out,NULL)==result && !mutex_held);
+    // On battery the run holds what USB left (81) while it settles, whatever
+    // the gauge says, then every reader gets the runtime estimate.
+    result=ESP_OK; input.vbus=false; input.batt_mv=3845; input.percent=90; tick();
+    assert(power_cached(&out,NULL)==ESP_OK && out.percent==81 && discharge==81 && on_battery);
+    for(int i=0;i<18;i++) tick();
+    assert(power_cached(&out,NULL)==ESP_OK && out.percent==50 && discharge==50);
+    assert(power_read(&out)==ESP_OK && out.percent==50 && !out.percent_estimated);
+    // Plugged back in and charging: the estimate carries over, no jump to the gauge.
+    input.vbus=true; input.charging=true; input.raw_st2=0x22; tick();
+    assert(power_cached(&out,NULL)==ESP_OK && out.percent==50 && !on_battery);
     return 0;
 }
 ''')

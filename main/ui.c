@@ -1966,7 +1966,7 @@ static void refresh_power_info(void)
         appendf(buf, sizeof(buf), &n, "\nDischarge  %.1f %%/h   about %dh %02dm left",
                 rate, mins / 60, mins % 60);
     } else {
-        appendf(buf, sizeof(buf), &n, "\nDischarge  waiting for steady\ngauge data (10+ min, 2%% drop)");
+        appendf(buf, sizeof(buf), &n, "\nDischarge  waiting for steady\nbattery data (10+ min, 2%% drop)");
     }
     appendf(buf, sizeof(buf), &n, "\n\nThe AXP2101 has no current sensor,\nso there is no live mW figure.");
     lv_label_set_text(lbl_power_info, buf);
