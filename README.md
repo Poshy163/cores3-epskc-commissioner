@@ -74,9 +74,9 @@ mirrored codes, so a mirrored preview does not prevent scanning.
 
 **New network** generates fresh credentials (random key, PSKc, extended PAN, channel), forms the network and becomes leader. It appears in Home Assistant's Thread panel as a separate network named `CoreS3-XXXX`. Handy for validating things against a mesh that is yours alone.
 
-**Network** shows the current role and the information that is valid for it: a child's parent RLOC, signal and link quality, or a router/leader's directly attached children. Its actions are:
+**Network** shows the current role and the information that is valid for it: a child's parent RLOC, signal and link quality, or a router/leader's children and router links. Children are the end devices that use this device as their parent. Mains plugs and lights are often routers themselves, and routers never have a parent, so they show up as router links instead. The home screen reads, for example, `router | 1 child | 9/16 routers linked`: one end device attached, and radio links with 9 of the mesh's 16 routers. Topology views in other apps can draw devices under a border router that are not its children. Its actions are:
 
-* **Activity** shows attachment time, parent/direct-child details, the local router table and radio frames sent/received during a rolling 60-second window. **Refresh mesh** asks every reachable router for a best-effort topology snapshot. Counts deliberately say "seen": sleepy children, stale tables or a router that does not reply can make this lower than the true network population.
+* **Activity** shows attachment time, parent or children and router links, the local router table and radio frames sent/received during a rolling 60-second window. **Refresh mesh** asks every reachable router for a best-effort topology snapshot. Counts deliberately say "seen": sleepy children, stale tables or a router that does not reply can make this lower than the true network population.
 * **Share** puts a 9-digit ePSKc code on screen and advertises `_meshcop-e._udp`, so a commissioner can pull the credentials from this device.
 * **Dataset** renders the Active Dataset TLVs, the form Home Assistant accepts for "add network".
 * **Forget network** erases the stored credentials.
@@ -367,7 +367,7 @@ Wi-Fi power management follows the power source. On USB the radio never dozes, w
 | `join <ip> <port> <code>` | run the ePSKc exchange from the console |
 | `newnet` | form a new Thread network |
 | `share [stop\|state]` | hand out an ePSKc code |
-| `thread` | attachment, parent/direct children, local routers and traffic counters |
+| `thread` | attachment, parent or children, router links, local routers and traffic counters |
 | `thread scan` | run a best-effort mesh topology scan and show devices seen |
 | `forget` | erase Thread credentials |
 | `rest [start\|stop\|epskc on\|off\|logs on\|off]` | OTBR REST API, and its switchable endpoints |

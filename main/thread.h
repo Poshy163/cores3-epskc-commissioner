@@ -103,7 +103,12 @@ typedef struct {
     bool parent_rssi_valid;
     int8_t parent_rssi;
     uint8_t parent_lqi;
+    /* Every router in this partition's router table, near or far. */
     uint8_t known_routers;
+    /* Of those, the routers this device has an established radio link with. */
+    uint8_t linked_routers;
+    /* End devices that use this device as their parent (router/leader only).
+     * Routers never count here: they have no parent. */
     bool direct_children_valid;
     uint16_t direct_children;
     uint32_t mac_tx_total;

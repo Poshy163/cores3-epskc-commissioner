@@ -1010,6 +1010,9 @@ static bool activity_get(thread_activity_t *activity, TickType_t wait)
             if (otThreadGetRouterInfo(instance, router_id, &router_info) == OT_ERROR_NONE &&
                 router_info.mAllocated) {
                 activity->known_routers++;
+                if (router_info.mLinkEstablished) {
+                    activity->linked_routers++;
+                }
             }
         }
     }

@@ -479,6 +479,14 @@ static void sync_network_from_stack(void)
     ESP_LOGI(TAG, "network changed outside the UI: %s ch %d pan 0x%04x", name, ch, pan);
 }
 
+/* A router's children are the end devices that use it as their parent. Mains
+ * plugs and lights are often routers themselves, which never have a parent,
+ * so they show up in the router-link count beside this one, not here. */
+static const char *children_word(unsigned count)
+{
+    return count == 1 ? "child" : "children";
+}
+
 /* Caller must hold the LVGL lock. */
 static void refresh_network_label(void)
 {
@@ -502,9 +510,10 @@ static void refresh_network_label(void)
                          s_activity.role, s_activity.known_routers);
             }
         } else if (s_activity.direct_children_valid) {
-            snprintf(status, sizeof(status), "%s | %u direct | %u routers known",
+            snprintf(status, sizeof(status), "%s | %u %s | %u/%u routers linked",
                      s_activity.role, s_activity.direct_children,
-                     s_activity.known_routers);
+                     children_word(s_activity.direct_children),
+                     s_activity.linked_routers, s_activity.known_routers);
         } else {
             snprintf(status, sizeof(status), "%s | not attached",
                      s_activity.role);
@@ -799,14 +808,15 @@ static void refresh_thread_activity(void)
                          s_activity.parent_rloc16, s_activity.parent_lqi);
             }
         } else if (s_activity.direct_children_valid) {
-            snprintf(line2, sizeof(line2), "Direct children: %u", s_activity.direct_children);
+            snprintf(line2, sizeof(line2), "Children: %u | linked to %u routers",
+                     s_activity.direct_children, s_activity.linked_routers);
         } else {
-            snprintf(line2, sizeof(line2), "Parent/direct children: unavailable");
+            snprintf(line2, sizeof(line2), "Parent/children: unavailable");
         }
         snprintf(line3, sizeof(line3), "Local table: %u routers", s_activity.known_routers);
     } else {
         snprintf(line1, sizeof(line1), "Status: %s", thread_status_unavailable());
-        snprintf(line2, sizeof(line2), "Parent/direct children: unavailable");
+        snprintf(line2, sizeof(line2), "Parent/children: unavailable");
         snprintf(line3, sizeof(line3), "Local table: unavailable");
     }
 
@@ -903,9 +913,10 @@ static void refresh_net_info(void)
         } else if (s_activity.direct_children_valid) {
             snprintf(buf, sizeof(buf),
                      "%s\nchannel %d   pan 0x%04x\nrole: %s | attached %s\n"
-                     "%u direct children | %u routers known",
+                     "%u %s | linked to %u of %u routers",
                      s_net_name, s_net_channel, s_net_panid, s_activity.role, duration,
-                     s_activity.direct_children, s_activity.known_routers);
+                     s_activity.direct_children, children_word(s_activity.direct_children),
+                     s_activity.linked_routers, s_activity.known_routers);
         } else {
             snprintf(buf, sizeof(buf),
                      "%s\nchannel %d   pan 0x%04x\nrole: %s | not attached\n"

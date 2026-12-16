@@ -1509,7 +1509,10 @@ static int cmd_thread(int argc, char **argv)
         }
         printf("routers    : %u known locally\n", activity.known_routers);
         if (activity.direct_children_valid) {
-            printf("children   : %u directly attached here\n", activity.direct_children);
+            printf("links      : %u of those routers linked by radio\n",
+                   activity.linked_routers);
+            printf("children   : %u end device(s) using this router as parent\n",
+                   activity.direct_children);
         }
         printf("radio      : TX %lu, RX %lu frames since start\n",
                (unsigned long) activity.mac_tx_total,

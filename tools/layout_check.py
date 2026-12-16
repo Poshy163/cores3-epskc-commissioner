@@ -430,7 +430,8 @@ def panels() -> dict[str, list[Box]]:
         label(
             "network-card",
             "ABCDEFGHIJKLMNOP | ch 26 | PAN FFFF\n"
-            "child | -128 dBm | 63 routers known",
+            # Widest role branch: a leader's children and router links.
+            "leader | 10 children | 62/63 routers linked",
             14, "TOP_MID", 0, 26, object_w=W - 12, fixed_h=52,
             mode="wrap", text_align="left", pad_x=6, pad_y=6, border=1,
             background=True, kind="card",
@@ -549,8 +550,9 @@ def panels() -> dict[str, list[Box]]:
         label(
             "network-card",
             "ABCDEFGHIJKLMNOP\nchannel 26   pan 0xffff\n"
-            "role: child | attached 49710d\n"
-            "parent 0xffff | -128 dBm | LQI 3",
+            # Widest role branch: a leader's children and router links.
+            "role: leader | attached 49710d\n"
+            "10 children | linked to 62 of 63 routers",
             14, "TOP_MID", 0, 2, object_w=W - 12, fixed_h=80,
             mode="wrap", text_align="left", pad_x=6, pad_y=6, border=1,
             background=True, kind="card",
