@@ -4,13 +4,13 @@ dependencies:
   espressif/m5stack_core_s3:
     version: "4.1.0"
   espressif/mdns:
-    version: "1.15.1"
+    version: "1.16.0"
   espressif/quirc:
     version: "1.2.0~1"
   espressif/esp_matter:
     version: "1.6.1"
   lvgl/lvgl:
-    version: "9.6.0~1"
+    version: "9.6.1"
   espressif/esp_rcp_update:
     version: "1.7.0"
 overrides:
