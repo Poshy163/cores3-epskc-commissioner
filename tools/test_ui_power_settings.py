@@ -55,6 +55,7 @@ int main(void) {
     assert(power_read(&out) == ESP_FAIL && reads == 1);
     failed_reg = -1;
     assert(power_read(&out) == ESP_OK && out.full && out.present && out.vbus);
+    assert(out.vbus_mv == adc);
     assert(out.percent == 100 && !out.percent_estimated);
     soc = 0;
     assert(power_read(&out) == ESP_OK && out.percent == -1 && !out.percent_estimated);
@@ -64,6 +65,7 @@ int main(void) {
     assert(power_read(&out) == ESP_OK && out.percent_estimated);
     assert(out.percent > 0 && out.percent <= 100);
     assert(!out.full && !out.charging && strcmp(out.charge_detail, "discharging") == 0);
+    assert(out.vbus_mv == -1);
     adc = 3400;
     assert(power_read(&out) == ESP_OK && out.percent == 0 && !out.percent_estimated);
     soc = 255; adc = 0;
@@ -196,11 +198,12 @@ int main(void) {
     result=ESP_OK; input.vbus=false; input.batt_mv=3845; input.percent=90; tick();
     assert(power_cached(&out,NULL)==ESP_OK && out.percent==81 && discharge==81 && on_battery);
     for(int i=0;i<18;i++) tick();
-    assert(power_cached(&out,NULL)==ESP_OK && out.percent==50 && discharge==50);
-    assert(power_read(&out)==ESP_OK && out.percent==50 && !out.percent_estimated);
+    // Three minutes of settling allow a three-point drop at most.
+    assert(power_cached(&out,NULL)==ESP_OK && out.percent==78 && discharge==78);
+    assert(power_read(&out)==ESP_OK && out.percent==78 && !out.percent_estimated);
     // Plugged back in and charging: the estimate carries over, no jump to the gauge.
     input.vbus=true; input.charging=true; input.raw_st2=0x22; tick();
-    assert(power_cached(&out,NULL)==ESP_OK && out.percent==50 && !on_battery);
+    assert(power_cached(&out,NULL)==ESP_OK && out.percent==78 && !on_battery);
     return 0;
 }
 ''')

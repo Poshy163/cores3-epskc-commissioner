@@ -11,7 +11,8 @@ typedef int esp_event_base_t;
 typedef int esp_netif_t;
 typedef void *esp_timer_handle_t;
 typedef struct { char ssid[33]; int rssi; uint8_t primary; } wifi_ap_record_t;
-typedef struct { uint16_t reason; } wifi_event_sta_disconnected_t;
+typedef struct { uint8_t channel; } wifi_event_sta_connected_t;
+typedef struct { uint8_t reason; int8_t rssi; } wifi_event_sta_disconnected_t;
 typedef struct { struct { struct { unsigned part[4]; } ip; } ip_info; } ip_event_got_ip_t;
 typedef struct {
     esp_netif_t *esp_netif;
@@ -26,7 +27,11 @@ enum { WIFI_EVENT = 1, IP_EVENT, WIFI_EVENT_STA_START, WIFI_EVENT_STA_CONNECTED,
 #define portMUX_INITIALIZER_UNLOCKED 0
 #define ESP_LOGE(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
-#define ESP_LOGI(...) ((void)0)
+static char last_info[160];
+static unsigned info_count;
+static const char *wifi_reason_name(uint8_t reason) { (void)reason; return "example"; }
+#define ESP_LOGI(tag, ...) do { assert(!critical_depth); ++info_count; \
+    snprintf(last_info, sizeof(last_info), __VA_ARGS__); } while (0)
 #define IPSTR "%u.%u.%u.%u"
 #define IP2STR(ip) (ip)->part[0], (ip)->part[1], (ip)->part[2], (ip)->part[3]
 #define IPV6STR "%x:%x:%x:%x:%x:%x:%x:%x"
@@ -112,10 +117,13 @@ static bool otbr_rest_request_running(bool on) { assert(!critical_depth && on); 
 #include "wifi_status_production.inc"
 
 static void disconnected(void) {
-    wifi_event_sta_disconnected_t event = {201};
+    wifi_event_sta_disconnected_t event = {201, -67};
     on_wifi(NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &event);
 }
-static void connected(void) { on_wifi(NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, NULL); }
+static void connected(void) {
+    wifi_event_sta_connected_t event = {6};
+    on_wifi(NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, &event);
+}
 static void got_ip(void) {
     ip_event_got_ip_t event = { .ip_info = { .ip = { .part = {10, 0, 0, 7} } } };
     on_wifi(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &event);
@@ -139,6 +147,7 @@ int main(void) {
     /* An association at uptime zero is valid; waiting for DHCP does not reset
      * its duration or invent a previous disconnect. */
     connected(); app_wifi_get_status(&status);
+    assert(!strcmp(last_info, "Wi-Fi associated on channel 6"));
     assert(status.connected && status.signal_valid && status.association_valid);
     assert(status.associated_ms == 0 && status.rssi == -63 && status.channel == 6);
     assert(!status.last_disconnect_valid && !strcmp(status.ipv4, "-"));
@@ -156,6 +165,7 @@ int main(void) {
     assert(!strcmp(status.ipv6, "fd00:0:0:0:0:0:0:7")); // Thread interface excluded
 
     now_us = 10000000; disconnected(); app_wifi_get_status(&status);
+    assert(!strcmp(last_info, "Wi-Fi disconnected: 201 (example), RSSI -67 dBm"));
     assert(!status.connected && !status.signal_valid && !status.association_valid);
     assert(status.disconnect_count == 1 && status.last_disconnect_valid);
     assert(status.last_disconnect_age_ms == 0 && status.last_disconnect_reason == 201);
@@ -197,6 +207,9 @@ int main(void) {
     (void) s_watchdog_timer;
     s_supervisor_on = true; s_reconnect_timer = (void *)1; timer_pending = false;
     now_us = 100000000; disconnected();
+    unsigned before_retry = info_count;
+    disconnected();
+    assert(info_count == before_retry);
     assert(timer_pending && !wifi_attempt_running() && !wifi_associated_now());
     timer_pending = false;
     const int ladder_connects = driver_connects;

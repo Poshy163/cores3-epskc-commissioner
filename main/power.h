@@ -27,7 +27,7 @@ typedef struct {
     int  batt_mv;    /* VBAT rail in mV, -1 if unreadable; valid even when
                       * the present bit is clear, which is what tells a truly
                       * absent battery from a mis-detected one */
-    int  vbus_mv;    /* USB input voltage, -1 if unreadable */
+    int  vbus_mv;    /* USB input voltage, -1 if absent or unreadable */
     int  vsys_mv;    /* system rail, -1 if unreadable */
     int  pmic_temp_c;/* PMIC die temperature, INT32_MIN if unreadable */
     bool present;    /* battery detected by the PMIC */

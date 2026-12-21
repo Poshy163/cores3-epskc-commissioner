@@ -200,7 +200,8 @@ static esp_err_t read_pmic(power_status_t *out)
     /* VBAT is read unconditionally: a plausible cell voltage with the present
      * bit clear means the detection is wrong, not the wiring. */
     out->batt_mv = read_adc(AXP2101_REG_VBAT_H, 5);
-    out->vbus_mv = read_adc(AXP2101_REG_VBUS_H, 6);
+    /* With USB absent the floating input has reported 16375 mV. */
+    out->vbus_mv = out->vbus ? read_adc(AXP2101_REG_VBUS_H, 6) : -1;
     out->vsys_mv = read_adc(AXP2101_REG_VSYS_H, 6);
 
     int raw = read_adc(AXP2101_REG_TDIE_H, 6);

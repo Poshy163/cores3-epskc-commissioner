@@ -50,7 +50,7 @@ get_target_property(bsp_sources ${bsp_lib} SOURCES)
 list(FILTER bsp_sources EXCLUDE REGEX "(^|/)bsp_sensors[.]c$")
 set_property(TARGET ${bsp_lib} PROPERTY SOURCES "${bsp_sources}")
 
-# ESP-Matter 1.6.1's legacy command dispatcher retains lighting callbacks even
+# ESP-Matter 1.6.1 and 1.6.1~1 retain lighting callbacks in legacy builds even
 # when those clusters are disabled. Its unconditional lighting codegen sources
 # use Scenes helpers that the managed build omits when Scenes is disabled.
 # Supply its dynamic-endpoint adapters and core helpers without adding a Scenes
@@ -62,7 +62,7 @@ if(CONFIG_ESP_MATTER_ENABLE_DATA_MODEL AND
     idf_component_get_property(matter_dir espressif__esp_matter COMPONENT_DIR)
     file(STRINGS "${matter_dir}/idf_component.yml" matter_version_line
          REGEX "^version:" LIMIT_COUNT 1)
-    if(matter_version_line MATCHES "^version:[ \t]*[\"']?1[.]6[.]1[\"']?[ \t]*$")
+    if(matter_version_line MATCHES "^version:[ \t]*[\"']?1[.]6[.]1(~1)?[\"']?[ \t]*$")
         idf_component_get_property(matter_lib espressif__esp_matter COMPONENT_LIB)
         set(matter_scenes_dir "${matter_dir}/connectedhomeip/connectedhomeip/src/app/clusters/scenes-server")
         set(matter_scenes_provider_dir "${matter_dir}/components/esp_matter/data_model_provider/clusters/scenes_management")

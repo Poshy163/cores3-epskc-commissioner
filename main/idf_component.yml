@@ -4,11 +4,11 @@ dependencies:
   espressif/m5stack_core_s3:
     version: "4.1.0"
   espressif/mdns:
-    version: "1.16.0"
+    version: "1.16.1"
   espressif/quirc:
     version: "1.2.0~1"
   espressif/esp_matter:
-    version: "1.6.1"
+    version: "1.6.1~1"
   lvgl/lvgl:
     version: "9.6.1"
   espressif/esp_rcp_update:
@@ -17,7 +17,7 @@ overrides:
   - espressif/esp-serial-flasher:
       with:
         espressif/esp-serial-flasher:
-          version: "2.1.0"
+          version: "2.2.0"
       reason: "CoreS3 ports esp_rcp_update 1.7.0's UART updater to the v2 loader API."
   - espressif/esp_video:
       with:

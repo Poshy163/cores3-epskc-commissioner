@@ -510,6 +510,10 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_associated_us = now_us;
         ++s_wifi_status_generation;
         portEXIT_CRITICAL(&s_wifi_status_lock);
+        if (data) {
+            const wifi_event_sta_connected_t *ap = data;
+            ESP_LOGI(TAG, "Wi-Fi associated on channel %u", (unsigned) ap->channel);
+        }
         /*
          * The border router sends Router Solicitations on the backbone to learn
          * the LAN's on-link prefixes, and that needs a link-local address on
@@ -526,6 +530,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         const wifi_event_sta_disconnected_t *d = (const wifi_event_sta_disconnected_t *) data;
         const int64_t now_us = esp_timer_get_time();
         portENTER_CRITICAL(&s_wifi_status_lock);
+        const bool was_associated = s_wifi_associated;
         s_last_disc_reason = d != NULL ? d->reason : 0;
         s_disconnect_count++;
         s_last_disc_us = now_us;
@@ -537,6 +542,12 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         ++s_wifi_status_generation;
         portEXIT_CRITICAL(&s_wifi_status_lock);
         xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_BACKBONE_READY_BIT);
+        /* Record the actual loss, not every unsuccessful retry. Keep SSIDs
+         * and AP addresses out of the public log. */
+        if (was_associated && d) {
+            ESP_LOGI(TAG, "Wi-Fi disconnected: %u (%s), RSSI %d dBm",
+                     (unsigned) d->reason, wifi_reason_name(d->reason), (int) d->rssi);
+        }
         ui_set_wifi(NULL, NULL);
         if (s_wifi_hold) {
             /* deliberate leave: stay down */
@@ -1811,7 +1822,11 @@ static int cmd_power(int argc, char **argv)
     }
     printf("  %d mV  %s%s\n", ps.batt_mv,
            ps.present ? "" : "(not detected) ", ps.charge_detail);
-    printf("vbus     : %s  %d mV\n", ps.vbus ? "present" : "absent", ps.vbus_mv);
+    printf("vbus     : %s", ps.vbus ? "present" : "absent");
+    if (ps.vbus_mv >= 0) {
+        printf("  %d mV", ps.vbus_mv);
+    }
+    printf("\n");
     printf("vsys     : %d mV\n", ps.vsys_mv);
     printf("pmic temp: %d C\n", ps.pmic_temp_c);
     esp_pm_config_t pm;

@@ -10,8 +10,9 @@
  *  - On battery the device's load is steady, so runtime left falls linearly
  *    with time, and the filtered cell voltage maps onto it through the curve
  *    measured that day. A run first averages the voltage for three minutes,
- *    holding whatever value it started with, then takes the curve's reading
- *    once. From then on the estimate never rises and falls no faster than
+ *    holding whatever value it started with, then calibrates from the curve.
+ *    Unless the cell is already low, the initial drop is rate limited too.
+ *    From then on the estimate never rises and falls no faster than
  *    BATTERY_SOC_MAX_DROP_PER_MIN, so a burst of load or a noisy reading
  *    cannot throw it, and an unplug shorter than three minutes changes
  *    nothing.
@@ -52,6 +53,9 @@ static const struct {
 #define BATTERY_SOC_FILTER_S     160.0f
 /* Fastest fall accepted on battery; the measured rate is about 0.4 %/min. */
 #define BATTERY_SOC_MAX_DROP_PER_MIN 1.0f
+/* Below every supported charge-resume point. A stale high USB reading
+ * must not delay a low battery warning or prevent recharging. */
+#define BATTERY_SOC_LOW_MV 3800
 /*
  * Charging rates in percent per minute. The AXP2101 charges at a fixed 200 mA
  * (125 mA pre-charge, tapering to the 125 mA termination at constant voltage).
@@ -166,7 +170,14 @@ static inline int battery_soc_update(battery_soc_t *s, const battery_soc_input_t
             if (s->run == BATTERY_SOC_RUN_SETTLING) {
                 if (now_us - s->run_since_us >= BATTERY_SOC_SETTLE_US) {
                     s->run = BATTERY_SOC_RUN_STEADY;
-                    s->pct = target; /* the run's one calibration point */
+                    /* A lit screen during a short unplug pulled the first
+                     * calibration from 77 to 56, re-enabling charging. Give
+                     * the settling window the same drop budget as steady
+                     * running. A cold start has no prior estimate to trust. */
+                    const float floor = s->pct - BATTERY_SOC_MAX_DROP_PER_MIN *
+                                         (BATTERY_SOC_SETTLE_US / 60e6f);
+                    s->pct = !s->run_free && s->mv_filt >= BATTERY_SOC_LOW_MV &&
+                             target < floor ? floor : target;
                 } else if (s->run_free) {
                     s->pct = target; /* nothing better to show meanwhile */
                 }

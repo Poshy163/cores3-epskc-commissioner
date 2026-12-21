@@ -196,12 +196,15 @@ those further controls are not implemented yet.
 Firmware logs, including Matter and OpenThread, are also kept in PSRAM: the last 1,024 retained lines of this boot and the last 1,024 of the previous one. `GET /logs` serves them, so seeing what the device has been doing no longer needs a USB cable.
 
 Repeated identical OpenThread MLE duplicate warnings occupy at most one retained
-line per 15 minutes, keeping other diagnostics visible. They come from routers
+line per hour, keeping other diagnostics visible. They come from routers
 that send broadcasts more than once: OpenThread drops each extra copy, about
 17 a minute on a large network, which at one line a minute filled the ring in
 under a day. The `/logs` JSON field
 `duplicate_mle_count` counts every occurrence, including coalesced lines; the
-text response includes the same count in its header. USB console output is unchanged.
+text response includes the same count in its header. The USB console still
+prints every duplicate. Wi-Fi association logs include the channel. When
+an established link drops, the log records the reason code and signal
+strength once, even if several connection attempts fail before it recovers.
 
 | Query | Meaning |
 |---|---|
@@ -296,9 +299,9 @@ the default. Left alone, the AXP2101 keeps the cell at 100% and starts a new
 charge every time USB power returns, so every short unplug ends in a top-up and
 the cell spends its life full and warm, which ages a lithium cell fastest. With
 a limit set, the firmware switches cell charging off at the limit and on again
-only 10 points below it. Short unplugs and gauge wobble no longer start a
-charge, and the cell rests between 70% and 80%. USB keeps powering the device
-while charging is off; the battery takes over only when USB goes away. Nothing
+at least 10 points below it. This reduces top-ups after short unplugs.
+USB keeps powering the device while charging is off. The battery takes over
+only when USB goes away. Nothing
 drains a battery that is above the limit: it comes down as the device runs on
 battery. If the percentage is unknown, the firmware never pauses charging on a
 guess, and a cell below about 3.8 V is charged anyway. Home Assistant shows
@@ -330,10 +333,11 @@ only 44 minutes from 50% to empty. On battery the firmware reads the
 percentage from the cell voltage under load, through a curve measured on that
 run, so each percent is about 2.6 minutes and a full battery lasts about
 4 hours 20 minutes with the screen asleep. When USB goes away it keeps the last
-value for three minutes while it averages the voltage, then takes the curve's
-reading once. After that the percentage only falls, by at most 1% a minute, so
-load bursts and noisy readings do not move it, and an unplug shorter than three
-minutes changes nothing. A lit screen draws more current and lowers the
+value for three minutes while it averages the voltage. At that first calibration
+it allows a drop of at most three points unless the average is below 3.8 V,
+where a stale high reading could hide a low battery. After that the percentage
+only falls, by at most one point a minute. An unplug shorter than three
+minutes leaves the previous estimate intact. A lit screen draws more current and lowers the
 voltage, so the percentage falls faster while it is on. On USB the percentage
 keeps its value and climbs while the charger runs, about 0.9% a minute at its
 200 mA; it reads 100% only once the charger reports the charge done. After a
@@ -434,8 +438,8 @@ can use the default app-only flash:
 .\build.ps1 -Port COM5
 ```
 
-The manifest pins ESP-IDF 6.1.1, ESP-Matter 1.6.1, CoreS3 BSP 4.1.0,
-mDNS 1.15.1, LVGL 9.6.0~1 and quirc 1.2.0~1. `dependencies.lock` fixes the
+The manifest pins ESP-IDF 6.1.1, ESP-Matter 1.6.1~1, CoreS3 BSP 4.1.0,
+mDNS 1.16.1, LVGL 9.6.1 and quirc 1.2.0~1. `dependencies.lock` fixes the
 compatible transitive graph. ESP-Matter 1.6.1 itself is tested against ESP-IDF
 6.0.2; this firmware runs 6.1.1 after building and passing the same device
 checks on both 6.0.3 and 6.1.1 (see `UPGRADE-2026-11-20.md`). ESP-IDF 6.1
@@ -455,7 +459,7 @@ Audio and encrypted OTA are dependencies of the board and Matter packages.
 The application omits the unused BMI270 registration and its sensor-hub
 adapter, the VGA camera mode, and LVGL widgets outside the device's screens.
 The die temperature and battery readings use separate drivers.
-The S3 uses esp-serial-flasher 2.1.0 over UART to update and verify the H2
+The S3 uses esp-serial-flasher 2.2.0 over UART to update and verify the H2
 bootloader, partition table and radio app.
 
 **Firmware ECJPAKE backport.** The S3 build applies the upstream fix for
@@ -468,9 +472,9 @@ release includes the fix. The desktop commissioner uses upstream Mbed TLS 4.1.2 
 · [ESP-IDF 6.1 branch pin](https://github.com/espressif/esp-idf/tree/1c8a2feb8132737d08425a00a05b729c861c32e6/components/mbedtls)
 · [Espressif's fixed fork](https://github.com/espressif/mbedtls/tree/7a40aa86cb66a1cfff0bddd22b9cce5378c69ffc)
 
-Project CMake supplies the Scenes helpers required by ESP-Matter 1.6.1's legacy
-command dispatcher when unused lighting/Scenes clusters are disabled. The
-workaround is limited to that SDK version and does not create a Scenes endpoint.
+For ESP-Matter 1.6.1 and 1.6.1~1, project CMake supplies the Scenes helpers
+required by the legacy command dispatcher when unused lighting and Scenes
+clusters are disabled. This workaround does not create a Scenes endpoint.
 
 CI builds `rcp/` before the app and publishes five files under `firmware/`:
 

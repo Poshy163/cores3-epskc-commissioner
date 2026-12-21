@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include "../main/battery_soc.h"
+#include "../main/charge_limit.h"
 
 #define SEC 1000000LL
 #define MIN (60 * SEC)
@@ -322,6 +323,34 @@ static void test_gaps_and_glitches(void)
     assert(before - s.pct <= 5.0f + 0.001f && before - s.pct > 4.9f);
 }
 
+/* 2026-12-21: 27 ten-second samples, with the display bright then dimmed.
+ * The old three-minute calibration crossed the 70% restart threshold. */
+static void test_replug_under_load(void)
+{
+    const int mv[] = {
+        3839, 3855, 3832, 3877, 3860, 3863, 3877, 3874, 3858,
+        3875, 3855, 3874, 3852, 3866, 3872, 3871, 3854, 3872,
+        3852, 3852, 3852, 3869, 3849, 3864, 3856, 3848, 3867,
+    };
+    battery_soc_t s = BATTERY_SOC_INIT;
+    int64_t now = 0;
+    battery_soc_input_t in = usb(77, false, 5);
+    assert(battery_soc_update(&s, &in, now) == 77);
+    for (size_t i = 0; i < sizeof(mv) / sizeof(mv[0]); ++i) {
+        int pct = hold_on_battery(&s, &now, mv[i], 10 * SEC);
+        assert(charge_limit_decide(80, true, pct, false, mv[i], false) == CHARGE_LIMIT_KEEP);
+    }
+    now += 10 * SEC;
+    assert(battery_soc_update(&s, &in, now) == 73);
+    /* A longer run still reaches the restart threshold. */
+    assert(hold_on_battery(&s, &now, 3860, 8 * MIN) <= 70);
+    /* A genuinely low cell overrides a stale USB estimate immediately
+     * after settling, even if the prior estimate was high. */
+    now += 10 * SEC;
+    battery_soc_update(&s, &in, now);
+    assert(hold_on_battery(&s, &now, 3625, 190 * SEC) == 10);
+}
+
 int main(void)
 {
     test_curve();
@@ -329,6 +358,7 @@ int main(void)
     test_charging();
     test_carry_across_usb();
     test_short_unplug();
+    test_replug_under_load();
     test_free_start();
     test_unknown_and_removal();
     test_gaps_and_glitches();
