@@ -341,9 +341,14 @@ minutes leaves the previous estimate intact. A lit screen draws more current and
 voltage, so the percentage falls faster while it is on. On USB the percentage
 keeps its value and climbs while the charger runs, about 0.9% a minute at its
 200 mA; it reads 100% only once the charger reports the charge done. After a
-restart on USB it starts again from the gauge, and `batt` shows the gauge
-beside it. The curve above 88% is extrapolated, and an ageing cell will need
-the curve measured again.
+restart on USB during a charge hold, the firmware restores the last runtime
+estimate from the AXP2101's four data registers (0x04–0x07). This avoids
+writing flash. The saved reading must pass its checksum, the gauge must
+still be within two points of its saved reading, and both percentages must
+remain above the charging restart threshold. A missing or invalid record,
+a PMIC power loss or a restart while charging falls back to the gauge.
+`batt` shows the gauge alongside the runtime estimate. The curve above 88%
+is extrapolated, and an ageing cell will need the curve measured again.
 
 Unknown telemetry is not reported as a negative percentage. Time remaining
 needs at least ten minutes and a two-point drop on battery; charging, missing

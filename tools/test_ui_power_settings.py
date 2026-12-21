@@ -121,6 +121,7 @@ def test_headless_sampling(cc: list[str]) -> None:
 #include <stdatomic.h>
 #include "power.h"
 #include "battery_soc.h"
+#include "charge_limit.h"
 typedef int StaticSemaphore_t, *SemaphoreHandle_t, portMUX_TYPE, StaticTask_t;
 typedef uint32_t TickType_t, StackType_t;
 #define portMUX_INITIALIZER_UNLOCKED 0
@@ -149,9 +150,31 @@ static void matter_note_power(const power_status_t *p,esp_err_t r) { assert(p &&
 void power_note_sample(int pct,bool battery) { discharge=pct; on_battery=battery; }
 static void app_wifi_set_power_profile(bool usb) { ++profiles; external=usb; }
 static int applied;
-static void apply_charge_limit(power_status_t *p) { assert(p && mutex_held); ++applied; }
+static int limit = 80;
+int power_charge_limit(void) { return limit; }
+static void apply_charge_limit(power_status_t *p) {
+    assert(p && mutex_held); ++applied;
+    charge_limit_action_t a = charge_limit_decide(limit, p->present, p->percent,
+                                                  p->percent_estimated, p->batt_mv, p->full);
+    if (a == CHARGE_LIMIT_HOLD) { p->charge_held = true; p->charging = false; }
+    if (a == CHARGE_LIMIT_CHARGE) p->charge_held = false;
+}
 static esp_err_t ensure_init(void) { assert(mutex_held); return ESP_OK; }
-static esp_err_t reg_read(uint8_t reg, uint8_t *v) { assert(mutex_held); *v=reg; return ESP_OK; }
+static uint8_t buffer[4];
+static int restores;
+#define ESP_LOGI(tag, ...) (++restores)
+static int writes, fail_write, fail_read;
+static esp_err_t reg_read(uint8_t reg, uint8_t *v) {
+    assert(mutex_held);
+    if (reg == fail_read) return ESP_ERR_TIMEOUT;
+    *v = reg >= 4 && reg <= 7 ? buffer[reg-4] : reg;
+    return ESP_OK;
+}
+static esp_err_t reg_write(uint8_t reg, uint8_t v) {
+    assert(mutex_held && reg >= 4 && reg <= 7);
+    if (reg == fail_write) return ESP_ERR_TIMEOUT;
+    ++writes; buffer[reg-4]=v; return ESP_OK;
+}
 static TickType_t xTaskGetTickCount(void) { return 0; }
 static void xTaskDelayUntil(TickType_t *next,TickType_t interval) {
     assert(next && interval==10000);
@@ -169,6 +192,19 @@ static unsigned uxTaskGetStackHighWaterMark(TaskHandle_t task) { assert(task); r
 static void tick(void) {
     delays=0;
     if(!setjmp(stop_worker)) worker(NULL);
+}
+static void restart(void) {
+    s_soc=(battery_soc_t)BATTERY_SOC_INIT;
+    s_saved_hold=-1;
+    atomic_store(&s_soc_percent,-1);
+    sample_power(true);
+}
+static void reach_limit(void) {
+    input=(power_status_t){.present=true,.vbus=true,.charging=true,.percent=89,
+                           .batt_mv=4134,.raw_st2=0x32};
+    s_soc.pct=79.4f; tick();
+    assert(s_sample.percent==80 && s_sample.charge_held);
+    input.charge_held=true; input.charging=false; input.batt_mv=4041; input.raw_st2=0x15;
 }
 int main(void) {
     power_status_t out; float temperature; uint8_t reg;
@@ -204,6 +240,33 @@ int main(void) {
     // Plugged back in and charging: the estimate carries over, no jump to the gauge.
     input.vbus=true; input.charging=true; input.raw_st2=0x22; tick();
     assert(power_cached(&out,NULL)==ESP_OK && out.percent==78 && !on_battery);
+
+    // Replay the real 80% hold with an 89% gauge. A restart preserves the
+    // runtime estimate for all readers without rewriting an unchanged record.
+    reach_limit();
+    int saved_writes=writes;
+    tick(); restart(); tick();
+    assert(restores==1);
+    assert(s_sample.percent==80 && s_sample.charge_held && writes==saved_writes);
+    assert(power_read(&out)==ESP_OK && out.percent==80);
+    input.percent=88; restart(); assert(s_sample.percent==80 && restores==2);
+    // A hold above the configured limit must not be clamped to that limit.
+    input.percent=95; restart(); assert(s_sample.percent==95 && restores==2);
+    // Changed battery, missing data, torn update and register errors.
+    reach_limit(); buffer[3]^=1; restart(); assert(s_sample.percent==89);
+    reach_limit(); fail_read=5; restart(); assert(s_sample.percent==89); fail_read=0;
+    fail_write=6; reach_limit(); assert(buffer[0]==0);
+    fail_write=0; tick(); restart(); assert(s_sample.percent==80);
+    input.vbus=false; tick(); assert(buffer[0]==0);
+    input.vbus=true; restart(); assert(s_sample.percent==89);
+    reach_limit(); input.present=false; tick(); assert(buffer[0]==0);
+    input.present=true; restart(); assert(s_sample.percent==89);
+    reach_limit(); input.batt_mv=3700; restart(); assert(s_sample.percent==89);
+    reach_limit(); input.charge_held=false; input.charging=true; restart();
+    assert(s_sample.percent==89);
+    reach_limit(); limit=0; restart(); assert(!s_sample.charge_held && buffer[0]==0);
+    limit=80; reach_limit(); input.percent=69; restart();
+    assert(s_sample.percent==69 && !s_sample.charge_held);
     return 0;
 }
 ''')
@@ -211,7 +274,7 @@ int main(void) {
         subprocess.run([*cc, '-std=c11', '-Wall', '-Wextra', '-Werror',
                         '-I', str(path), '-I', str(ROOT / 'main'), str(test), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
-    print('PASS headless polling, cached UI data, power-source changes and read failures')
+    print('PASS headless polling, cached UI data, USB hold across restarts and failed I/O')
 
 
 def test_charge_limit_apply(cc: list[str]) -> None:

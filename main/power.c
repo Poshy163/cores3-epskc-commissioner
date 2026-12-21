@@ -9,8 +9,8 @@
  * Register map (matches XPowersLib / M5Unified usage on this exact board):
  *   0x00  status1: bit3 battery present, bit5 VBUS good
  *   0x01  status2: bits[6:5] 01 = charging; bits[2:0] charger detail
- *   0x18  charger control: bit1 cell charge enable (the charge limit's
- *         only write besides the ADC enable below; persists in the PMIC
+ *   0x04-0x07  PMIC data buffer: runtime estimate during a USB charge hold
+ *   0x18  charger control: bit1 cell charge enable (persists in the PMIC
  *         across ESP32 restarts while USB or the battery powers it)
  *   0x30  ADC enable: bit0 VBAT, bit2 VBUS, bit3 VSYS, bit4 die temp
  *   0x34/0x35  VBAT  H5L8, 1 mV
@@ -344,6 +344,62 @@ static TaskHandle_t s_power_task;
 static battery_soc_t s_soc = BATTERY_SOC_INIT; /* power task only */
 static atomic_int s_soc_percent = -1;          /* its latest estimate, -1 unknown */
 
+/* The AXP2101 data buffer survives an ESP reset but clears on PMIC power-on.
+ * Cache a held estimate only. Never turn a stale value into a new charge
+ * decision: both percentages must still be above the resume threshold.
+ * The sampling task owns these registers and holds the PMIC mutex. */
+enum { HOLD_TAG = 0x04, HOLD_RUNTIME, HOLD_GAUGE, HOLD_CHECK, HOLD_MAGIC = 0xb1 };
+/* -1 before checking the buffer, 0 when invalidated, otherwise runtime:gauge. */
+static int s_saved_hold = -1;
+
+static bool held_on_usb(const power_status_t *ps, int gauge)
+{
+    return ps->present && ps->vbus && ps->charge_held && !ps->charging && !ps->full &&
+           ps->batt_mv >= CHARGE_LIMIT_LOW_MV && ps->batt_mv <= 4350 &&
+           gauge > 0 && gauge <= 100;
+}
+
+static void restore_held_estimate(const power_status_t *ps, int gauge)
+{
+    uint8_t tag, runtime, saved, check;
+    const int limit = power_charge_limit();
+    if (!held_on_usb(ps, gauge) || limit <= CHARGE_LIMIT_BAND ||
+        gauge <= limit - CHARGE_LIMIT_BAND ||
+        reg_read(HOLD_TAG, &tag) != ESP_OK || tag != HOLD_MAGIC ||
+        reg_read(HOLD_RUNTIME, &runtime) != ESP_OK ||
+        reg_read(HOLD_GAUGE, &saved) != ESP_OK ||
+        reg_read(HOLD_CHECK, &check) != ESP_OK || check != (tag ^ runtime ^ saved) ||
+        runtime <= limit - CHARGE_LIMIT_BAND || runtime > 100 ||
+        saved > 100 || saved < gauge - 2 || saved > gauge + 2) {
+        return;
+    }
+    s_soc.pct = runtime;
+    s_saved_hold = (runtime << 8) | saved;
+    ESP_LOGI(TAG, "restored held battery estimate %u%% (gauge %d%%)", (unsigned) runtime, gauge);
+}
+
+static void remember_held_estimate(const power_status_t *ps, int gauge)
+{
+    const int runtime = ps->percent;
+    const bool save = held_on_usb(ps, gauge) && runtime > 0 && runtime <= 100;
+    const int value = save ? (runtime << 8) | gauge : 0;
+    if (value == s_saved_hold) {
+        return;
+    }
+    /* Invalidate before writing and commit the tag last. Retry failed writes
+     * on the next sample. No NVS writes, even when the gauge moves. */
+    if (reg_write(HOLD_TAG, 0) != ESP_OK) {
+        return;
+    }
+    s_saved_hold = 0;
+    if (save && reg_write(HOLD_RUNTIME, runtime) == ESP_OK &&
+        reg_write(HOLD_GAUGE, gauge) == ESP_OK &&
+        reg_write(HOLD_CHECK, HOLD_MAGIC ^ runtime ^ gauge) == ESP_OK &&
+        reg_write(HOLD_TAG, HOLD_MAGIC) == ESP_OK) {
+        s_saved_hold = value;
+    }
+}
+
 static esp_err_t read_sample(power_status_t *out)
 {
     if (!out) {
@@ -441,10 +497,15 @@ static void sample_power(bool first)
     esp_err_t result = read_sample(&ps);
     int64_t now = esp_timer_get_time();
     if (result == ESP_OK) {
+        const int gauge = ps.percent_estimated ? -1 : ps.percent;
+        xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
+        if (!s_soc.started) {
+            restore_held_estimate(&ps, gauge);
+        }
         /* The charge limit acts on the estimate, as Matter and the screen do. */
         estimate_charge(&ps, now);
-        xSemaphoreTake(s_pmic_mutex, portMAX_DELAY);
         apply_charge_limit(&ps);
+        remember_held_estimate(&ps, gauge);
         xSemaphoreGive(s_pmic_mutex);
     }
     float die_temp;

@@ -20,7 +20,8 @@
  *    keeps its value and climbs while the charger runs, at the rate the
  *    charger's fixed current fills this cell; a charge the charger calls done
  *    is 100 %.
- *  - With no history (a restart on USB) it starts from the gauge.
+ *  - On restart power.c restores a validated USB hold from the PMIC data
+ *    buffer. With no usable history on USB the estimate starts from the gauge.
  *
  * Pure logic, shared with the host tests (tools/test_battery_soc.c).
  */
