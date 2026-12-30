@@ -22,9 +22,10 @@ esp_loader_error_t esp_loader_init_serial(esp_loader_t *loader, esp_loader_port_
     assert(uart->baud_rate == 115200 && uart->uart_port == 1);
     assert(uart->uart_rx_pin == 6 && uart->uart_tx_pin == 7);
     assert(uart->boot_pin == 8 && uart->reset_pin == 9);
-    if (failure == INIT) return ESP_LOADER_ERROR_FAIL;
+    /* The library records the port before it starts it, so the updater may
+     * also deinitialize a loader whose start failed. */
     active = loader;
-    return ESP_LOADER_SUCCESS;
+    return failure == INIT ? ESP_LOADER_ERROR_FAIL : ESP_LOADER_SUCCESS;
 }
 
 esp_loader_error_t esp_loader_connect(esp_loader_t *loader, esp_loader_connect_args_t *args)
@@ -122,7 +123,7 @@ static void run(enum failure mode, uint32_t rate)
     assert(esp_rcp_update_init(&config) == ESP_OK);
     assert((esp_rcp_update() == ESP_OK) == success);
     esp_rcp_update_deinit();
-    assert(!active && resets == (unsigned)success && releases == (unsigned)(mode != INIT));
+    assert(!active && resets == (unsigned)success && releases == 1);
     assert(baud_changes == (unsigned)(rate && mode != INIT && mode != CONNECT && mode != CHIP));
     if (success) {
         assert(image == 3 && starts[0] == 1 && starts[1] == (mode == NONE ? 1u : 2u) && starts[2] == 1);

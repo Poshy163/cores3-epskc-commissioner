@@ -165,8 +165,10 @@ class ProjectFileTests(unittest.TestCase):
         direct, overrides = cu.manifest_pins(manifest)
         self.assertEqual(direct["idf"], lock["dependencies"]["idf"]["version"])
         self.assertIn("espressif/esp_matter", direct)
-        self.assertEqual(overrides["espressif/esp-serial-flasher"],
-                         lock["dependencies"]["espressif/esp-serial-flasher"]["version"])
+        self.assertIn("espressif/esp_video", overrides)
+        for name, version in overrides.items():
+            with self.subTest(override=name):
+                self.assertEqual(version, lock["dependencies"][name]["version"])
         self.assertEqual(lock["target"], "esp32s3")
         self.assertEqual(sorted(lock["direct_dependencies"]), sorted(direct))
         for name, entry in lock["dependencies"].items():

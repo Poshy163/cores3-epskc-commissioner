@@ -55,7 +55,7 @@ dependencies:
       - if: target in [esp32s2, esp32s3, esp32p4, esp32s31]
       version: ^2.2
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     version: 2.2.0
   espressif/esp_cam_sensor:
@@ -85,15 +85,21 @@ dependencies:
     - esp32s31
     version: 2.7.0
   espressif/esp_codec_dev:
-    component_hash: 4779f31a3ba3f9b38aee1afe6ccb9ba8f6108dc3a6e77d39d7d714e9a215371b
+    component_hash: a54edb1b701eac1599aed8213ec3daabf3b0558583274c89fcd11aa138061b86
     dependencies:
+    - name: espressif/usb_host_uac
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]
+      version: ^1.5.0
     - name: idf
       require: private
-      version: '>=4.0'
+      version: '>=5.4.4,!=5.5.0,!=5.5.1,!=5.5.2'
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.6.2
+    version: 2.0.0
   espressif/esp_delta_ota:
     component_hash: 147161b602ef51e9f6649eb6d90c4d4ac3c94228cb264fa0e68be7877180462d
     dependencies:
@@ -244,29 +250,29 @@ dependencies:
       type: service
     version: 1.6.1~1
   espressif/esp_rcp_update:
-    component_hash: 3d7909fa339ae9de898ae193945a5766ccb7c493f4f949eb2a7508995d76be7a
+    component_hash: f3512aa90b86640ac136e8bb69835684586bbbfd098f2a6bd48b4bacf30cfa6d
     dependencies:
     - name: espressif/esp-serial-flasher
       registry_url: https://components.espressif.com
       require: private
-      version: ^1.8.0
+      version: ^2.0.0
     - name: idf
       require: private
       version: '>=5.0'
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.7.0
+    version: 1.8.0
   espressif/esp_sccb_intf:
-    component_hash: 19581168165db9033bf1ff273c7ce5d37d1a861fc0975c38a06ae65123c084a8
+    component_hash: 1723d4276b4fc5351e86ab3a11e947110995cd5605f095b44e6926feb737dd59
     dependencies:
     - name: idf
       require: private
       version: '>=5.3'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
-    version: 1.0.1
+    version: 1.1.0
   espressif/esp_secure_cert_mgr:
     component_hash: fbd4c1b2bd6e6ad0aff2c098912c1939659cc0602cb580cdf250da9171ddb6d5
     dependencies:
@@ -491,6 +497,34 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 2.2.0
+  espressif/usb_host_uac:
+    component_hash: ee6aded5deb8f74427331b7d78560c0f995715ced33d6e411b9b1af7662f05b3
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.5.*
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32h4
+    - linux
+    version: 1.5.1
   espressif/usb_host_uvc:
     component_hash: 7f24762a1fadbc43c76164c527c2bd1d6c972de22a15cb8b5f14d58e11de5b0e
     dependencies:
@@ -558,6 +592,6 @@ direct_dependencies:
 - espressif/quirc
 - idf
 - lvgl/lvgl
-manifest_hash: 70f3302091cd7863462bc289582a68d6420d06a1e5780e38603b8850983f3d68
+manifest_hash: 788b9dbf2c04ad63fc1c34484f6ff71c3da55a865d3da44e5875787295270e56
 target: esp32s3
 version: 3.0.0

@@ -12,23 +12,23 @@ dependencies:
   lvgl/lvgl:
     version: "9.6.1"
   espressif/esp_rcp_update:
-    version: "1.7.0"
+    version: "1.8.0"
 overrides:
-  - espressif/esp-serial-flasher:
-      with:
-        espressif/esp-serial-flasher:
-          version: "2.2.0"
-      reason: "CoreS3 ports esp_rcp_update 1.7.0's UART updater to the v2 loader API."
   - espressif/esp_video:
       with:
         espressif/esp_video:
           version: "2.6.0"
       reason: "CoreS3 BSP 4.1.0 pins ~2.0. Use the newer DVP driver on ESP-IDF 6.1."
+  - espressif/esp_sccb_intf:
+      with:
+        espressif/esp_sccb_intf:
+          version: "1.1.0"
+      reason: "esp_video 2.6.0 pins 1.0.*. 1.1.0 only adds a burst read."
   - espressif/esp_codec_dev:
       with:
         espressif/esp_codec_dev:
-          version: "1.6.2"
-      reason: "CoreS3 BSP 4.1.0 declares ~1.5 for its optional audio helpers."
+          version: "2.0.0"
+      reason: "CoreS3 BSP 4.1.0 declares ~1.5 for audio helpers that CMakeLists.txt leaves out."
   - espressif/esp_encrypted_img:
       with:
         espressif/esp_encrypted_img:

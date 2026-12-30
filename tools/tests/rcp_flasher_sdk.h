@@ -27,3 +27,5 @@ void rcp_test_log(const char *tag, const char *format, ...);
 #define ESP_LOGE rcp_test_log
 #define ESP_RETURN_ON_FALSE(cond, result, ...) do { if (!(cond)) return (result); } while (0)
 #define ESP_RETURN_ON_ERROR(call, ...) do { esp_err_t rc_ = (call); if (rc_ != ESP_OK) return rc_; } while (0)
+#define ESP_GOTO_ON_FALSE(cond, result, label, ...) do { if (!(cond)) { ret = (result); goto label; } } while (0)
+#define ESP_GOTO_ON_ERROR(call, label, ...) do { esp_err_t rc_ = (call); if (rc_ != ESP_OK) { ret = rc_; goto label; } } while (0)

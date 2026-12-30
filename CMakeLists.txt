@@ -45,9 +45,11 @@ set_property(TARGET ${bmi270_lib} PROPERTY SOURCES "${bmi270_sources}")
 get_target_property(bmi270_links ${bmi270_lib} INTERFACE_LINK_LIBRARIES)
 list(REMOVE_ITEM bmi270_links "-u bmi270_impl_init")
 set_property(TARGET ${bmi270_lib} PROPERTY INTERFACE_LINK_LIBRARIES "${bmi270_links}")
+# BSP 4.1.0's audio helpers fill in esp_codec_dev 1.x structs, which 2.x
+# rearranged. The firmware has no audio, so they are left out as well.
 idf_component_get_property(bsp_lib espressif__m5stack_core_s3 COMPONENT_LIB)
 get_target_property(bsp_sources ${bsp_lib} SOURCES)
-list(FILTER bsp_sources EXCLUDE REGEX "(^|/)bsp_sensors[.]c$")
+list(FILTER bsp_sources EXCLUDE REGEX "(^|/)bsp_(audio|sensors)[.]c$")
 set_property(TARGET ${bsp_lib} PROPERTY SOURCES "${bsp_sources}")
 
 # ESP-Matter 1.6.1 and 1.6.1~1 retain lighting callbacks in legacy builds even
@@ -113,13 +115,14 @@ if(ot_match EQUAL -1)
 endif()
 
 idf_component_get_property(rcp_update_dir espressif__esp_rcp_update COMPONENT_DIR)
-# esp_rcp_update 1.7.0 uses the serial flasher's removed v1 API. Compile a
-# patched copy of its UART updater while keeping the registry package intact.
-# Remove this block and the manifest override once the updater supports v2.
+# esp_rcp_update 1.8.0 aborts when flashing keeps failing, erases the H2 before
+# checking the image set and sends a short last block. Compile a patched copy
+# that returns errors, checks the whole set first and pads the last block, while
+# keeping the registry package intact.
 idf_component_get_property(rcp_update_lib espressif__esp_rcp_update COMPONENT_LIB)
 set(rcp_source "${rcp_update_dir}/src/esp_rcp_update.c")
 set(rcp_stage "${CMAKE_CURRENT_BINARY_DIR}/cores3-rcp-updater")
-set(rcp_patch "${CMAKE_CURRENT_SOURCE_DIR}/tools/rcp-serial-flasher-v2.patch")
+set(rcp_patch "${CMAKE_CURRENT_SOURCE_DIR}/tools/rcp-update-checks.patch")
 configure_file("${rcp_source}" "${rcp_stage}/esp_rcp_update.c" COPYONLY)
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
@@ -128,7 +131,7 @@ execute_process(
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rcp_patch}")
 get_target_property(rcp_sources ${rcp_update_lib} SOURCES)
 if(NOT rcp_source IN_LIST rcp_sources)
-    message(FATAL_ERROR "esp_rcp_update sources changed; review the serial flasher v2 port.")
+    message(FATAL_ERROR "esp_rcp_update sources changed; review tools/rcp-update-checks.patch.")
 endif()
 list(REMOVE_ITEM rcp_sources "${rcp_source}")
 set_property(TARGET ${rcp_update_lib} PROPERTY SOURCES ${rcp_sources} "${rcp_stage}/esp_rcp_update.c")

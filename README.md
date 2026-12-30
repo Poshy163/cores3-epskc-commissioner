@@ -458,14 +458,20 @@ on ESP-IDF 6.x. Its dependencies resolve to `esp_cam_sensor 2.7.0` and
 grayscale frames for QR scanning. Remove the override once the BSP supports
 the selected camera stack.
 
-The S3 lock uses `esp_codec_dev 1.6.2`, `esp_encrypted_img 2.7.2`,
-`sensor_hub 0.2.0` and `cmake_utilities 1.4.1` through registry overrides.
-Audio and encrypted OTA are dependencies of the board and Matter packages.
-The application omits the unused BMI270 registration and its sensor-hub
-adapter, the VGA camera mode, and LVGL widgets outside the device's screens.
-The die temperature and battery readings use separate drivers.
-The S3 uses esp-serial-flasher 2.2.0 over UART to update and verify the H2
-bootloader, partition table and radio app.
+The S3 lock uses `esp_codec_dev 2.0.0`, `esp_sccb_intf 1.1.0`,
+`esp_encrypted_img 2.7.2`, `sensor_hub 0.2.0` and `cmake_utilities 1.4.1`
+through registry overrides. Audio and encrypted OTA are dependencies of the
+board and Matter packages. The application omits the board package's audio
+helpers (they only build against `esp_codec_dev 1.x`), the unused BMI270
+registration and its sensor-hub adapter, the VGA camera mode, and LVGL widgets
+outside the device's screens. The die temperature and battery readings use
+separate drivers.
+
+The S3 uses `esp_rcp_update 1.8.0` and esp-serial-flasher 2.2.0 over UART to
+update and verify the H2 bootloader, partition table and radio app. The build
+compiles a copy of the updater with `tools/rcp-update-checks.patch` applied. It
+checks the whole image set before the first erase, pads the last block, and
+returns an error instead of aborting when flashing keeps failing.
 
 **Firmware ECJPAKE backport.** The S3 build applies the upstream fix for
 CVE-2026-90469 to a build-directory copy of one source file from ESP-IDF
